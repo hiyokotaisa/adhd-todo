@@ -721,3 +721,78 @@ test("一歩ぶんの時間も「手を動かした」に含まれる", () => {
   const moved = s2.Store.movedSecondsToday();
   assert.ok(moved >= 1180 && moved <= 1220, `moved=${moved}`);
 });
+
+// ------------------------------------------------------ 「いま、これ」
+
+test("集中していないときは、枠の若い順が「いま、これ」", () => {
+  const { Store } = setup();
+  const [a, b] = seed(Store, 2);
+  Store.swapSlot(a.id, 2);
+  Store.swapSlot(b.id, 1);
+  assert.equal(Store.currentTask().id, b.id); // 枠1
+  assert.deepEqual(Store.restOfToday().map((t) => t.id), [a.id]);
+});
+
+test("集中中はそのタスクが「いま、これ」", () => {
+  // 枠2をやっている最中に、枠1が「いま」に見えるのはおかしい。
+  const { Store } = setup();
+  const [a, b] = seed(Store, 2);
+  Store.promoteToToday(a.id); // 枠1
+  Store.promoteToToday(b.id); // 枠2
+  Store.startFocus(b.id);
+  assert.equal(Store.currentTask().id, b.id);
+  assert.deepEqual(Store.restOfToday().map((t) => t.id), [a.id]);
+});
+
+test("片付けると、次のものが「いま、これ」になる", () => {
+  const { Store } = setup();
+  const [a, b] = seed(Store, 2);
+  Store.promoteToToday(a.id);
+  Store.promoteToToday(b.id);
+  Store.completeTask(a.id);
+  assert.equal(Store.currentTask().id, b.id);
+  assert.deepEqual(Store.restOfToday(), []);
+});
+
+test("今日の枠が空なら「いま、これ」は無い", () => {
+  const { Store } = setup();
+  seed(Store, 2); // 「あとで」に積んだだけ
+  assert.equal(Store.currentTask(), null);
+  assert.deepEqual(Store.restOfToday(), []);
+});
+
+test("枠から降ろしたタスクで集中していても、「いま」にはしない", () => {
+  const { Store } = setup();
+  const [a, b] = seed(Store, 2);
+  Store.promoteToToday(a.id);
+  Store.promoteToToday(b.id);
+  Store.startFocus(b.id);
+  Store.demoteToInbox(b.id);
+  assert.equal(Store.currentTask().id, a.id);
+});
+
+test("「いま」を差し替えても、相手は今日の枠から降ろされない", () => {
+  /* swapSlot は「その枠に入れる」なので住人を「あとで」へ追い出す。
+     位置の交換にそれを使うと、相手が今日から消える。 */
+  const { Store } = setup();
+  const [a, b, c] = seed(Store, 3);
+  [a, b, c].forEach((t) => Store.promoteToToday(t.id));
+  assert.equal(Store.currentTask().id, a.id);
+
+  Store.exchangeSlots(c.id, a.id);
+
+  assert.equal(Store.currentTask().id, c.id);
+  assert.equal(Store.todayTasks().length, 3); // 誰も降ろされていない
+  assert.equal(Store.getTask(a.id).status, "today");
+  assert.equal(Store.getTask(a.id).slot_order, 3); // 位置が入れ替わった
+  assert.equal(Store.getTask(c.id).slot_order, 1);
+  assert.equal(Store.inboxTasks().length, 0);
+});
+
+test("今日の枠にないものとは交換しない", () => {
+  const { Store } = setup();
+  const [a, b] = seed(Store, 2);
+  Store.promoteToToday(a.id);
+  assert.equal(Store.exchangeSlots(b.id, a.id), null);
+  assert.equal(Store.getTask(a.id).slot_order, 1);
+});

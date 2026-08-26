@@ -64,12 +64,13 @@
     ),
   };
 
-  function slotHtml(task, i, session) {
+  function slotHtml(task, i, session, isLead) {
     if (!task) {
-      return `<button type="button" class="slot is-empty" data-slot="${i}">
+      return `<button type="button" class="slot is-empty ${isLead ? "is-lead" : ""}"
+        data-slot="${i}">
         <span class="slot-num">${i}</span>
         <span class="check-spacer" aria-hidden="true"></span>
-        <span class="slot-empty-hint">＋ ここに1つ</span>
+        <span class="slot-empty-hint">＋ 今日やることを1つ</span>
       </button>`;
     }
     const isActive = session && session.task_id === task.id;
@@ -87,7 +88,9 @@
       : progress +
         `<button class="act act-start" data-start="${task.id}">はじめる</button>`;
 
-    return `<div class="slot ${isActive ? "is-active" : ""}" data-task-id="${task.id}">
+    return `<div class="slot ${isActive ? "is-active" : ""} ${
+      isLead ? "is-lead" : ""
+    }" data-task-id="${task.id}">
       <span class="slot-num">${i}</span>
       <button class="check" aria-label="できた" data-done="${task.id}">${CHECK_SVG}</button>
       <div class="slot-body">
@@ -123,6 +126,9 @@
     const archived = Store.archivedCount();
     const session = Store.activeSession();
     const hasToday = slots.some(Boolean);
+    const current = Store.currentTask();
+    const rest = Store.restOfToday();
+    const free = Store.freeSlots();
     // 一度も使っていない状態は「片付いた」ではなく「これから」として扱う。
     const firstRun = !hasToday && !inboxAll.length && !done.length;
 
@@ -183,8 +189,39 @@
 
     $("#board").innerHTML = `
       <section class="section">
-        <h2 class="section-title">${ICON.today}<span>今日の3つ</span></h2>
-        <div class="slots">${slots.map((t, i) => slotHtml(t, i + 1, session)).join("")}</div>
+        <h2 class="section-title">${ICON.today}<span>いま、これ</span></h2>
+        ${
+          current
+            ? slotHtml(current, current.slot_order, session, true)
+            : slotHtml(null, Store.freeSlots()[0] || 1, session, true)
+        }
+        ${
+          /* 残りは「まだある」という事実だけ伝える。要求はしない。
+             3枠は待ち行列ではなく、その日の総量に蓋をするためのもの。
+             蓋は残したまま、いま向き合うのは1つだけにする。 */
+          rest.length
+            ? `<div class="rest">
+                 <span class="rest-label">今日はあと${rest.length}つ</span>
+                 ${rest
+                   .map(
+                     (t) => `<button class="rest-item" data-now="${t.id}">
+                       ${esc(t.title)}
+                     </button>`
+                   )
+                   .join("")}
+               </div>`
+            : ""
+        }
+        ${
+          /* 空き枠は「あと何個入れられるか」だけを、控えめに出す。 */
+          hasToday && free.length
+            ? `<button type="button" class="slot is-empty add-more" data-slot="${free[0]}">
+                 <span class="slot-num">${free[0]}</span>
+                 <span class="check-spacer" aria-hidden="true"></span>
+                 <span class="slot-empty-hint">＋ 今日はあと${free.length}つ入れられる</span>
+               </button>`
+            : ""
+        }
         <div class="actions">
           <button class="btn btn-primary" id="start-btn">
             ${session ? "もどる" : hasToday ? "はじめる" : "1つ書いてみる"}
@@ -670,6 +707,20 @@
     if (today) return promote(Number(today));
     const inbox = hit("inbox");
     if (inbox) return (Store.demoteToInbox(Number(inbox)), render());
+    const now = hit("now");
+    if (now) {
+      /* 「いま」を差し替える。枠を入れ替えるだけで、降格も削除もしない。 */
+      const target = Store.getTask(Number(now));
+      const cur = Store.currentTask();
+      if (target && cur && target.id !== cur.id) {
+        // 位置を交換するだけ。どちらも今日の枠から降ろさない。
+        Store.exchangeSlots(target.id, cur.id);
+        render();
+        IK.playCommit();
+        IK.flash(document.querySelector(".slot.is-lead"), "accent");
+      }
+      return;
+    }
     const restore = hit("restore");
     if (restore) {
       Store.restoreTask(Number(restore));
@@ -792,11 +843,11 @@
    * e.key は "Process"、keyCode は 229 になり、d / n / j / k / t / x / f / r
    * の一文字ショートカットが**全部死ぬ**。日本語環境では既定でこの状態。
    * e.code は物理キーなのでIMEの影響を受けないため、両方で見る。 */
-  const hit = (e, letter) =>
+  const pressed = (e, letter) =>
     e.key === letter ||
     e.key === letter.toUpperCase() ||
     e.code === "Key" + letter.toUpperCase();
-  const hitDigit = (e, n) => e.key === String(n) || e.code === "Digit" + n;
+  const pressedDigit = (e, n) => e.key === String(n) || e.code === "Digit" + n;
 
   document.addEventListener("keydown", (e) => {
     const captureOpen = !$("#capture-overlay").hidden;
@@ -804,7 +855,7 @@
 
     // Alt+N はどんな状況でも通す。これが本アプリの生命線。
     // Ctrl+Space は日本語IMEのON/OFFと衝突するので使わない。
-    if (e.altKey && hit(e, "n")) {
+    if (e.altKey && pressed(e, "n")) {
       e.preventDefault();
       return openCapture();
     }
@@ -845,7 +896,7 @@
         // Space は常に「主」のほうへ。どちらが主かはボタンに書いてある。
         return primaryIsAdvance ? focusAdvance() : focusComplete();
       }
-      if (hit(e, "d")) {
+      if (pressed(e, "d")) {
         e.preventDefault();
         return primaryIsAdvance ? focusComplete() : focusAdvance();
       }
@@ -860,21 +911,21 @@
       return ($("#help-overlay").hidden = false);
     }
     for (const n of [1, 2, 3]) {
-      if (hitDigit(e, n)) {
+      if (pressedDigit(e, n)) {
         e.preventDefault();
         if (selectedId !== null) promote(selectedId, n);
         return;
       }
     }
-    if (hit(e, "n")) return (e.preventDefault(), openCapture());
-    if (hit(e, "j")) return (e.preventDefault(), moveSelection(1));
-    if (hit(e, "k")) return (e.preventDefault(), moveSelection(-1));
-    if (hit(e, "t")) {
+    if (pressed(e, "n")) return (e.preventDefault(), openCapture());
+    if (pressed(e, "j")) return (e.preventDefault(), moveSelection(1));
+    if (pressed(e, "k")) return (e.preventDefault(), moveSelection(-1));
+    if (pressed(e, "t")) {
       e.preventDefault();
       if (selectedId !== null) promote(selectedId);
       return;
     }
-    if (hit(e, "x")) {
+    if (pressed(e, "x")) {
       e.preventDefault();
       if (selectedId !== null) {
         complete(
@@ -886,13 +937,13 @@
       }
       return;
     }
-    if (hit(e, "f")) {
+    if (pressed(e, "f")) {
       e.preventDefault();
       const s = Store.activeSession();
       const t = s ? Store.getTask(s.task_id) : Store.nextTodayTask(null);
       return t ? enterFocus(t.id) : openCapture(1);
     }
-    if (hit(e, "r")) return (e.preventDefault(), doRoulette());
+    if (pressed(e, "r")) return (e.preventDefault(), doRoulette());
   });
 
   // スリープ復帰やタブ復帰で表示を合わせ直す

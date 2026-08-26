@@ -1081,3 +1081,67 @@ body.focus-body { overflow: hidden; }
 .done-step { color: var(--text-faint); }
 .done-arrow { color: var(--accent); }
 .done-of { color: var(--text-faint); font-size: 12px; }
+
+/* ---------- いま、これ / 今日の残り ---------- */
+/* 3枠の役割は待ち行列ではなく、その日の総量に蓋をすること。
+   蓋（＝上限3）は残したまま、いま向き合うのは1つだけにする。
+   等価な3枚を並べると、アプリの名前と画面が噛み合わない。 */
+
+.slot.is-lead {
+  padding: 20px 18px;
+}
+.slot.is-lead .slot-title { font-size: 20px; }
+.slot.is-lead .slot-step-input { font-size: 15px; }
+.slot.is-lead .slot-step-arrow { font-size: 15px; }
+.slot.is-lead.is-empty { padding: 18px; }
+.slot.is-lead .slot-empty-hint { font-size: 15px; }
+
+/* 残りは「まだある」という事実だけ伝える。要求はしない。 */
+.rest {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding: 0 2px;
+}
+.rest-label {
+  font-size: 12px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.rest-item {
+  max-width: 100%;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color var(--dur), color var(--dur), background var(--dur);
+}
+.rest-item:hover {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--surface);
+}
+.rest-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 「あと何個入れられるか」だけを控えめに。空き枠を3つ並べない。 */
+.slot.is-empty.add-more {
+  margin-top: 10px;
+  padding: 9px 16px;
+  opacity: 0.5;
+}
+.slot.is-empty.add-more .slot-empty-hint { font-size: 13px; }
+
+@media (max-width: 520px) {
+  .slot.is-lead .slot-title { font-size: 18px; }
+  .rest-item { font-size: 12.5px; max-width: 46%; }
+}

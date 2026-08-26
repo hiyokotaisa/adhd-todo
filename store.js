@@ -193,6 +193,23 @@ window.Store = (function () {
     return placeInSlot(t, free[0]);
   }
 
+  /* 今日の枠の中で位置だけ入れ替える。
+   *
+   * swapSlot は「その枠に入れる」なので、住人を「あとで」へ追い出す。
+   * 「いま向き合うのをこっちにする」という操作でそれをやると、
+   * 相手が今日の枠から降ろされてしまう。どちらも今日のままにする。 */
+  function exchangeSlots(aId, bId) {
+    const a = getTask(aId);
+    const b = getTask(bId);
+    if (!a || !b || a.status !== "today" || b.status !== "today") return null;
+    const tmp = a.slot_order;
+    a.slot_order = b.slot_order;
+    b.slot_order = tmp;
+    a.touched_at = iso(now());
+    save();
+    return a;
+  }
+
   const swapSlot = (id, slot) => {
     const t = getTask(id);
     return t ? placeInSlot(t, Number(slot)) : null;
@@ -377,6 +394,30 @@ window.Store = (function () {
     return t;
   }
 
+  /* いま向き合う1つ。
+   *
+   * アプリの名前が「いま、これ」なのに、これまで画面は等価な3枚を
+   * 並べていた。3枠の役割は待ち行列ではなく「その日の総量に蓋をすること」
+   * なので枠数は減らさないが、そのうちどれが「いま」なのかは示す必要がある。
+   * 情報自体は前からあった（はじめるを押せば決定的に1つ選ばれていた）。
+   *
+   * 集中中ならそのタスク。でなければ枠の若い順。
+   */
+  function currentTask() {
+    const s = activeSession();
+    if (s) {
+      const t = getTask(s.task_id);
+      if (t && t.status === "today") return t;
+    }
+    return todayTasks()[0] || null;
+  }
+
+  /** 「いま、これ」以外で、今日の枠に残っているもの */
+  function restOfToday() {
+    const cur = currentTask();
+    return todayTasks().filter((t) => !cur || t.id !== cur.id);
+  }
+
   function nextTodayTask(afterId) {
     const list = todayTasks();
     if (!list.length) return null;
@@ -540,7 +581,8 @@ window.Store = (function () {
     startFocus, extendFocus, stopFocus, noteDistraction, completeTask,
     nextTodayTask, doneToday, movedSecondsToday, sweepArchive, archivedCount,
     archivedTasks, dropTask, restoreTask, rolloverStaleToday,
-    advanceStep, stepsOf, stepCount, stepsToday,
+    advanceStep, stepsOf, stepCount, stepsToday, currentTask, restOfToday,
+    exchangeSlots,
     INBOX_VISIBLE, inboxSplit, totals,
     claimDayCelebration, reset, onExternalChange,
   };
