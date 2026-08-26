@@ -60,9 +60,17 @@
       <div class="still-note" id="still-note"></div>
     </div>
   </main>
+  <!-- 出口は2つ。移動系と同じ薄さで5個並べると、どれが「終わり方」か
+       分からなくなるので、階層を分ける。 -->
+  <div class="focus-exits">
+    <button class="exit-btn" id="focus-advance">
+      一歩すすんだ <span class="kbd" id="k-step">Space</span>
+    </button>
+    <button class="exit-btn" id="focus-done">
+      <span class="kbd" id="k-done">D</span> これで終わり
+    </button>
+  </div>
   <div class="focus-hints">
-    <button id="focus-advance"><span class="kbd" id="k-step">Space</span> 一歩すすんだ</button>
-    <button id="focus-done"><span class="kbd" id="k-done">D</span> これで終わり</button>
     <button id="focus-next"><span class="kbd">→</span> つぎ</button>
     <button id="focus-exit"><span class="kbd">Esc</span> もどる</button>
     <button id="focus-capture"><span class="kbd">Alt+N</span> 書き捨てる</button>
@@ -72,7 +80,7 @@
 <!-- 一歩終えた直後。次の一歩がいちばん明確な瞬間に、1行だけ聞く。 -->
 <div class="overlay" id="next-step-overlay" hidden>
   <div class="capture">
-    <div class="next-step-head">
+    <div class="next-step-head" id="next-step-head">
       <span class="next-step-did" id="next-step-did"></span>
       <span class="next-step-label">を、やった。</span>
     </div>

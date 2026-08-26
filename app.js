@@ -36,6 +36,7 @@
   let lastDoneCount = null;
   let atticOpen = false;
   let pendingStep = null; // 一歩終えて、次の一歩を聞いている最中
+  let primaryIsAdvance = false; // Space がどちらに割り当たっているか
   let foldedOpen = false;
 
   /* pathLength="1" にしておくと、線の長さに依らず dashoffset 1→0 で
@@ -500,17 +501,23 @@
       Math.round((s.planned_seconds || Store.DEFAULT_FOCUS_SECONDS) / 60) +
       "分やった。それで十分えらい。";
 
-    /* 「次の一歩」が書いてあるなら、それは「つづきがある」の合図。
-       そのときは Space を「一歩すすんだ」に割り当てる。
-       空なら、終わったら完了なので Space は「できた」。
-       誤ってタスク全体を完了させる事故を、既定の側で防ぐ。 */
-    const multi = !!t.first_step;
-    $("#focus-advance").hidden = !multi;
-    $("#k-step").textContent = "Space";
-    $("#k-done").textContent = multi ? "D" : "Space";
-    $("#focus-done").firstChild.nextSibling.textContent = multi
+    /* 出口は2つとも必ず出す。
+     *
+     * 以前は「次の一歩」が空だと『一歩すすんだ』を隠していたが、
+     * 次の一歩を書かずに閉じた瞬間にボタンが消え、以後は完了しか
+     * 出てこなくなる。使う側からは「同じ挙動になった」「書き換えが
+     * 効いていない」としか見えない。状態でボタンが消えるのが間違い。
+     *
+     * 消さずに、どちらが Space かをボタンに書く。
+     * 既定は非破壊のほう（完了には取り消しが無い）に寄せる。 */
+    primaryIsAdvance = !!t.first_step || Store.stepCount(t.id) > 0;
+    $("#k-step").textContent = primaryIsAdvance ? "Space" : "D";
+    $("#k-done").textContent = primaryIsAdvance ? "D" : "Space";
+    $("#k-done").nextSibling.textContent = primaryIsAdvance
       ? " これで終わり"
       : " できた";
+    $("#focus-advance").classList.toggle("is-primary", primaryIsAdvance);
+    $("#focus-done").classList.toggle("is-primary", !primaryIsAdvance);
   }
 
   function tick() {
@@ -555,13 +562,17 @@
     if (!s) return;
     const task = Store.getTask(s.task_id);
     const did = task.first_step;
-    if (!did) return focusComplete(); // 指しているものが無ければ完了と同じ
 
     clearInterval(timerId);
     // 完了より軽い演出にする。段階を潰さないため。
     IK.celebrate($("#focus-timer"), "task");
     pendingStep = { taskId: task.id, did: did };
-    $("#next-step-did").textContent = did;
+
+    /* 何を指していたか分からない場合は「◯◯ をやった」と言えないので、
+       その行は出さない。歩数にも数えない（言っていないことは記録しない）。
+       完了に化けさせるのは間違い。押した人は終わりだと言っていない。 */
+    $("#next-step-head").hidden = !did;
+    $("#next-step-did").textContent = did || "";
     $("#next-step-input").value = "";
     $("#next-step-overlay").hidden = false;
     $("#next-step-input").focus();
@@ -775,13 +786,25 @@
     if (el) el.scrollIntoView({ block: "nearest" });
   }
 
+  /* 押されたキーの判定。
+   *
+   * e.key だけで見てはいけない。日本語IMEが入力モードのとき、
+   * e.key は "Process"、keyCode は 229 になり、d / n / j / k / t / x / f / r
+   * の一文字ショートカットが**全部死ぬ**。日本語環境では既定でこの状態。
+   * e.code は物理キーなのでIMEの影響を受けないため、両方で見る。 */
+  const hit = (e, letter) =>
+    e.key === letter ||
+    e.key === letter.toUpperCase() ||
+    e.code === "Key" + letter.toUpperCase();
+  const hitDigit = (e, n) => e.key === String(n) || e.code === "Digit" + n;
+
   document.addEventListener("keydown", (e) => {
     const captureOpen = !$("#capture-overlay").hidden;
     const helpOpen = !$("#help-overlay").hidden;
 
     // Alt+N はどんな状況でも通す。これが本アプリの生命線。
     // Ctrl+Space は日本語IMEのON/OFFと衝突するので使わない。
-    if (e.altKey && (e.key === "n" || e.key === "N")) {
+    if (e.altKey && hit(e, "n")) {
       e.preventDefault();
       return openCapture();
     }
@@ -807,54 +830,69 @@
         return el.blur();
       }
     }
-    if (e.isComposing || e.keyCode === 229) return;
-    if (typing() || e.ctrlKey || e.metaKey || e.altKey) return;
+    /* 変換中の打鍵を横取りしないのは、入力欄にいるときだけでよい。
+       入力欄の外まで一律に弾くと、IMEをONにしている人は
+       ショートカットを1つも使えなくなる。 */
+    if (typing()) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
 
     if (isFocusView()) {
       // 「まだいける？」が出ている間は Enter が既定＝続ける。
       // 止まる方をわざわざ選ばせない。
       if (!$("#still-going").hidden && e.key === "Enter") return (e.preventDefault(), extend());
-      if (e.key === " ") {
+      if (e.key === " " || e.code === "Space") {
         e.preventDefault();
-        // 「次の一歩」が書いてあれば、Space は一歩ぶん。
-        // 既定の側で、誤ってタスク全体を完了させないようにする。
-        return $("#focus-advance").hidden ? focusComplete() : focusAdvance();
+        // Space は常に「主」のほうへ。どちらが主かはボタンに書いてある。
+        return primaryIsAdvance ? focusAdvance() : focusComplete();
       }
-      if (e.key === "d" || e.key === "D") return (e.preventDefault(), focusComplete());
-      if (e.key === "ArrowRight") return (e.preventDefault(), focusNext());
+      if (hit(e, "d")) {
+        e.preventDefault();
+        return primaryIsAdvance ? focusComplete() : focusAdvance();
+      }
+      if (e.key === "ArrowRight" || e.code === "ArrowRight")
+        return (e.preventDefault(), focusNext());
       if (e.key === "Escape") return (e.preventDefault(), exitFocus(true));
       return;
     }
 
-    switch (e.key) {
-      case "?": e.preventDefault(); $("#help-overlay").hidden = false; break;
-      case "n": e.preventDefault(); openCapture(); break;
-      case "j": e.preventDefault(); moveSelection(1); break;
-      case "k": e.preventDefault(); moveSelection(-1); break;
-      case "1": case "2": case "3":
-        e.preventDefault();
-        if (selectedId !== null) promote(selectedId, Number(e.key));
-        break;
-      case "t": e.preventDefault(); if (selectedId !== null) promote(selectedId); break;
-      case "x":
-        e.preventDefault();
-        if (selectedId !== null) {
-          const el = document.querySelector(
-            '#inbox-list .item[data-task-id="' + selectedId + '"] .check'
-          );
-          complete(selectedId, el);
-        }
-        break;
-      case "f": {
-        e.preventDefault();
-        const s = Store.activeSession();
-        const t = s ? Store.getTask(s.task_id) : Store.nextTodayTask(null);
-        if (t) enterFocus(t.id);
-        else openCapture(1);
-        break;
-      }
-      case "r": e.preventDefault(); doRoulette(); break;
+    if (e.key === "?" || (e.shiftKey && e.code === "Slash")) {
+      e.preventDefault();
+      return ($("#help-overlay").hidden = false);
     }
+    for (const n of [1, 2, 3]) {
+      if (hitDigit(e, n)) {
+        e.preventDefault();
+        if (selectedId !== null) promote(selectedId, n);
+        return;
+      }
+    }
+    if (hit(e, "n")) return (e.preventDefault(), openCapture());
+    if (hit(e, "j")) return (e.preventDefault(), moveSelection(1));
+    if (hit(e, "k")) return (e.preventDefault(), moveSelection(-1));
+    if (hit(e, "t")) {
+      e.preventDefault();
+      if (selectedId !== null) promote(selectedId);
+      return;
+    }
+    if (hit(e, "x")) {
+      e.preventDefault();
+      if (selectedId !== null) {
+        complete(
+          selectedId,
+          document.querySelector(
+            '#inbox-list .item[data-task-id="' + selectedId + '"] .check'
+          )
+        );
+      }
+      return;
+    }
+    if (hit(e, "f")) {
+      e.preventDefault();
+      const s = Store.activeSession();
+      const t = s ? Store.getTask(s.task_id) : Store.nextTodayTask(null);
+      return t ? enterFocus(t.id) : openCapture(1);
+    }
+    if (hit(e, "r")) return (e.preventDefault(), doRoulette());
   });
 
   // スリープ復帰やタブ復帰で表示を合わせ直す
