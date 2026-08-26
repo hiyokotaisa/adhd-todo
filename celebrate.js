@@ -65,7 +65,7 @@ window.IK = window.IK || {};
   }
 
   const N = { C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99, A5: 880, C6: 1046.5,
-              E6: 1318.5, G6: 1568, C4: 261.63, G4: 392 };
+              E6: 1318.5, G6: 1568, C4: 261.63, G4: 392, A4: 440 };
 
   /* 書き捨てた。短く小さく、「しまった」感じ。
      ここは1日に何十回も鳴るので、主張させない。 */
@@ -75,13 +75,37 @@ window.IK = window.IK || {};
     tone(N.E6, 0.045, 0.12, 0.04);
   };
 
-  /* 1つ片付けた。上昇する長三和音。 */
+  /* 1つ片付けた。
+   *
+   * 毎回同じ音にしない。ADHD脳は報酬への順応が速く、
+   * 固定の演出は20日目には壁紙になって効かなくなる。
+   * 行動科学的にも、固定報酬より変動報酬のほうが行動が持続する。
+   *
+   * どれも上昇形の協和音にしてあるので、どれが鳴っても
+   * 「良いことが起きた」と分かる。当たり外れは作らない。 */
+  const DONE_CHORDS = [
+    [N.C5, N.E5, N.G5, N.C4], // 明るい長三和音
+    [N.D5, N.G5, N.A5, N.G4], // 開いた響き
+    [N.E5, N.A5, N.C6, N.C4], // 少し高い
+    [N.C5, N.G5, N.E6, N.C4], // 跳ねる
+  ];
+
+  let lastChord = -1;
+  function pick(list, avoid) {
+    // 直前と同じものは避ける。2回続くと「毎回同じ」に戻ってしまう。
+    let i = Math.floor(Math.random() * list.length);
+    if (list.length > 1 && i === avoid) i = (i + 1) % list.length;
+    return i;
+  }
+
   IK.playDone = function () {
     if (!IK.soundEnabled()) return;
-    tone(N.C5, 0, 0.18, 0.16);
-    tone(N.E5, 0.06, 0.18, 0.15);
-    tone(N.G5, 0.12, 0.34, 0.14);
-    tone(N.C4, 0.12, 0.5, 0.06, "triangle"); // 下に厚みを足す
+    lastChord = pick(DONE_CHORDS, lastChord);
+    const c = DONE_CHORDS[lastChord];
+    tone(c[0], 0, 0.18, 0.16);
+    tone(c[1], 0.06, 0.18, 0.15);
+    tone(c[2], 0.12, 0.34, 0.14);
+    tone(c[3], 0.12, 0.5, 0.06, "triangle"); // 下に厚みを足す
   };
 
   /* 今日の3つが空になった。ここだけ長く、和音を重ねる。 */
@@ -134,9 +158,19 @@ window.IK = window.IK || {};
     });
   }
 
+  /* 粒子の飛び方も毎回変える。音と同じ理由。 */
+  const SHAPES = [
+    { spread: 1.0, gravity: 0.42, ease: "cubic-bezier(.15,.7,.35,1)" }, // 放射
+    { spread: 0.55, gravity: 0.9, ease: "cubic-bezier(.1,.85,.3,1)" }, // 噴き上げ
+    { spread: 1.35, gravity: 0.15, ease: "cubic-bezier(.2,.6,.2,1)" }, // 横に散る
+  ];
+  let lastShape = -1;
+
   IK.particles = function (originEl, tierName) {
     if (reduced()) return;
     const tier = TIERS[tierName] || TIERS.task;
+    lastShape = pick(SHAPES, lastShape);
+    const shape = SHAPES[lastShape];
     const rect = originEl
       ? originEl.getBoundingClientRect()
       : { left: innerWidth / 2, top: innerHeight / 2, width: 0, height: 0 };
@@ -154,7 +188,7 @@ window.IK = window.IK || {};
       document.body.appendChild(p);
 
       const angle = (Math.PI * 2 * i) / tier.n + Math.random() * 0.5;
-      const dist = tier.dist * (0.55 + Math.random() * 0.75);
+      const dist = tier.dist * shape.spread * (0.55 + Math.random() * 0.75);
       const dx = Math.cos(angle) * dist;
       const dy = Math.sin(angle) * dist;
       p.animate(
@@ -171,14 +205,14 @@ window.IK = window.IK || {};
             /* 最後は少し落ちる。まっすぐ消えるより、物として見える。 */
             transform:
               "translate(" + (dx * 1.12 - size / 2) + "px," +
-              (dy * 0.75 + dist * 0.42 - size / 2) + "px) scale(0.2)",
+              (dy * 0.75 + dist * shape.gravity - size / 2) + "px) scale(0.2)",
             opacity: 0,
             offset: 1,
           },
         ],
         {
           duration: tier.spin * (0.75 + Math.random() * 0.5),
-          easing: "cubic-bezier(.15,.7,.35,1)",
+          easing: shape.ease,
         }
       ).onfinish = function () {
         p.remove();

@@ -452,3 +452,162 @@ test("同じミリ秒に続けて書き捨てても順序が確定する", () =>
     t.map((x) => x.id).reverse()
   );
 });
+
+// ------------------------------------------------ 間が空いた後の復帰
+
+test("前日の「今日の3つ」は、開いたときに静かに「あとで」へ戻る", () => {
+  // 戻るコストを下げるのが目的。決断を要求しない。
+  const h = setup();
+  const t = seed(h.Store, 3);
+  t.forEach((x) => h.Store.promoteToToday(x.id));
+
+  const db = h.dump();
+  db.tasks.forEach((x) => (x.today_key = "2020-01-01")); // 昔に入れた枠
+  const s2 = reopenWith(db);
+
+  assert.equal(s2.Store.rolloverStaleToday(), 3);
+  assert.deepEqual(s2.Store.freeSlots(), [1, 2, 3]);
+  assert.equal(s2.Store.inboxTasks().length, 3);
+});
+
+test("戻した直後に自動お蔵入りされない", () => {
+  // 何日も放置していたので touched_at は古い。更新しないと、
+  // 戻した瞬間に7日ルールで消える。
+  const h = setup();
+  const [a] = seed(h.Store, 1);
+  h.Store.promoteToToday(a.id);
+
+  const db = h.dump();
+  db.tasks[0].today_key = "2020-01-01";
+  db.tasks[0].touched_at = new Date(Date.now() - 30 * 864e5).toISOString();
+  const s2 = reopenWith(db);
+
+  s2.Store.rolloverStaleToday();
+  assert.equal(s2.Store.sweepArchive(), 0);
+  assert.equal(s2.Store.inboxTasks().length, 1);
+});
+
+test("同じ日のうちは戻さない（作業中に消えない）", () => {
+  const { Store } = setup();
+  const [a] = seed(Store, 1);
+  Store.promoteToToday(a.id);
+  assert.equal(Store.rolloverStaleToday(), 0);
+  assert.equal(Store.todayTasks().length, 1);
+});
+
+test("戻ってきたものは「あとで」の先頭に来る", () => {
+  /* まだやるなら、その場で拾えるように。
+     一度に7件しか見せないので、沈むと畳まれた側に入って見えなくなる。
+
+     枠に入れたのは数日前、その後もどんどん書き捨てている、
+     という実際の状況を再現する。戻すタスクは作成日が最も古い。 */
+  const h = setup();
+  const [target] = seed(h.Store, 1);
+  h.Store.promoteToToday(target.id);
+  seed(h.Store, 9); // その後に書き捨てたもの
+
+  const db = h.dump();
+  const days = (n) => new Date(Date.now() - n * 864e5).toISOString();
+  db.tasks.forEach((t, i) => {
+    t.created_at = days(10 - i);
+    t.touched_at = days(10 - i); // 直近に触ったのは新しく書いたものたち
+  });
+  const t0 = db.tasks.find((t) => t.id === target.id);
+  t0.today_key = "2020-01-01";
+
+  const s2 = reopenWith(db);
+  assert.notEqual(s2.Store.inboxTasks()[0], undefined);
+  s2.Store.rolloverStaleToday(); // ここで touched_at が今になる
+
+  assert.equal(s2.Store.inboxTasks()[0].id, target.id);
+  assert.equal(s2.Store.inboxTasks().length, 10);
+  // 7件しか出さないので、先頭に来ていないと畳まれてしまう
+  assert.ok(s2.Store.inboxSplit().visible.some((t) => t.id === target.id));
+});
+
+// ------------------------------------------------ 「あとで」の表示制限
+
+test("「あとで」は一度に7件までしか見せない", () => {
+  // 全部見せると債務台帳になる。Inbox の仕事は出すことで、見返すことではない。
+  const { Store } = setup();
+  seed(Store, 12);
+  const { visible, hidden } = Store.inboxSplit();
+  assert.equal(visible.length, 7);
+  assert.equal(hidden.length, 5);
+  assert.equal(Store.inboxTasks().length, 12); // 消えてはいない
+});
+
+test("7件以下なら畳むものは無い", () => {
+  const { Store } = setup();
+  seed(Store, 3);
+  assert.deepEqual(Store.inboxSplit().hidden, []);
+});
+
+test("直したものは埋もれない（7件しか出ないため）", () => {
+  const h = setup();
+  const t = seed(h.Store, 10);
+  const db = h.dump();
+  const days = (n) => new Date(Date.now() - n * 864e5).toISOString();
+  db.tasks.forEach((x, i) => {
+    x.created_at = days(10 - i);
+    x.touched_at = days(10 - i);
+  });
+
+  const s2 = reopenWith(db);
+  s2.Store.updateTask(t[0].id, { title: "誤字を直したもの" }); // 一番古いもの
+  assert.equal(s2.Store.inboxTasks()[0].id, t[0].id);
+  assert.ok(s2.Store.inboxSplit().visible.some((x) => x.id === t[0].id));
+});
+
+test("表示されるのは最近さわった7件", () => {
+  const h = setup();
+  const t = seed(h.Store, 10);
+  const db = h.dump();
+  const days = (n) => new Date(Date.now() - n * 864e5).toISOString();
+  db.tasks.forEach((x, i) => (x.touched_at = days(10 - i)));
+
+  const s2 = reopenWith(db);
+  const newest = t.slice(-7).map((x) => x.id).reverse();
+  assert.deepEqual(s2.Store.inboxSplit().visible.map((x) => x.id), newest);
+});
+
+// -------------------------------------------------------- 累積の可視化
+
+test("累積は率ではなく積み上がった数だけ数える", () => {
+  const h = setup();
+  const t = seed(h.Store, 4);
+  t.forEach((x) => h.Store.completeTask(x.id));
+  assert.equal(h.Store.totals().all, 4);
+  assert.equal(h.Store.totals().recent, 4);
+});
+
+test("14日より前の完了は「最近」に入らないが、累計には残る", () => {
+  const h = setup();
+  const t = seed(h.Store, 2);
+  t.forEach((x) => h.Store.completeTask(x.id));
+  const db = h.dump();
+  db.tasks[0].completed_at = new Date(Date.now() - 30 * 864e5).toISOString();
+
+  const s2 = reopenWith(db);
+  assert.equal(s2.Store.totals().all, 2);
+  assert.equal(s2.Store.totals().recent, 1);
+});
+
+test("集中中のタスクは、日付をまたいでも枠から抜かない", () => {
+  // 深夜4時をまたいで作業していると、手をつけている最中に
+  // 足元から枠が抜かれることになる。
+  const h = setup();
+  const [a, b] = seed(h.Store, 2);
+  h.Store.promoteToToday(a.id);
+  h.Store.promoteToToday(b.id);
+  h.Store.startFocus(a.id);
+
+  const db = h.dump();
+  db.tasks.forEach((t) => (t.today_key = t.today_key ? "2020-01-01" : null));
+  const s2 = reopenWith(db);
+
+  assert.equal(s2.Store.rolloverStaleToday(), 1); // b だけ戻る
+  assert.equal(s2.Store.getTask(a.id).status, "today");
+  assert.equal(s2.Store.getTask(b.id).status, "inbox");
+  assert.ok(s2.Store.activeSession());
+});

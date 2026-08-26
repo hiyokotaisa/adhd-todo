@@ -35,6 +35,7 @@
   const completing = new Set(); // 完了アニメーション中のタスク（二重発火よけ）
   let lastDoneCount = null;
   let atticOpen = false;
+  let foldedOpen = false;
 
   /* pathLength="1" にしておくと、線の長さに依らず dashoffset 1→0 で
      「チェックが描かれる」アニメーションを書ける。 */
@@ -99,16 +100,20 @@
   }
 
   function render() {
+    // 前回の「今日の3つ」を静かに「あとで」へ戻す。
+    // 戻ってきたときに決断を1つも要求しないためのもの。
+    const returned = Store.rolloverStaleToday();
     Store.sweepArchive();
     const slots = Store.todaySlots();
-    const inbox = Store.inboxTasks();
+    const inboxAll = Store.inboxTasks();
+    const { visible: inbox, hidden: folded } = Store.inboxSplit();
     const done = Store.doneToday();
     const moved = Store.movedSecondsToday();
     const archived = Store.archivedCount();
     const session = Store.activeSession();
     const hasToday = slots.some(Boolean);
     // 一度も使っていない状態は「片付いた」ではなく「これから」として扱う。
-    const firstRun = !hasToday && !inbox.length && !done.length;
+    const firstRun = !hasToday && !inboxAll.length && !done.length;
 
     if (selectedId !== null && !inbox.some((t) => t.id === selectedId)) selectedId = null;
     if (selectedId === null && inbox.length) selectedId = inbox[0].id;
@@ -176,6 +181,27 @@
         <h2 class="section-title">${ICON.later}<span>あとで</span></h2>
         <div class="inbox" id="inbox-list">
           ${inboxHtml}
+          ${
+            folded.length
+              ? foldedOpen
+                ? folded
+                    .map(
+                      (t) => `<div class="item is-folded" data-task-id="${t.id}" tabindex="-1">
+                        <span class="item-rail" aria-hidden="true"></span>
+                        <button class="check" aria-label="できた" data-done="${t.id}">${CHECK_SVG}</button>
+                        <input class="item-title title-input" type="text" data-title="${t.id}"
+                               value="${esc(t.title)}" autocomplete="off" spellcheck="false"
+                               aria-label="タスク名">
+                        <button class="act" data-today="${t.id}">今日やる</button>
+                        <button class="act act-quiet" data-drop="${t.id}">やめる</button>
+                      </div>`
+                    )
+                    .join("") +
+                  '<button type="button" class="item-more" id="fold-toggle">閉じる</button>'
+                : /* 件数は出さない。溜まった数を突きつけないため。 */
+                  '<button type="button" class="item-more" id="fold-toggle">前に書いたもの</button>'
+              : ""
+          }
           <button type="button" class="item-add" id="add-inbox">
             <span>＋ 思いついたことを書き捨てる</span>
             <span class="kbd">Alt+N</span>
@@ -194,6 +220,29 @@
         ${doneHtml}
       </section>`
           : ""
+      }
+
+      ${
+        (() => {
+          /* 戻ってくる理由を作る。ただし率にも目標にもしない。
+             「1日◯個」にした瞬間、届かない日が失敗になる。 */
+          const tot = Store.totals();
+          if (tot.all < 3) return ""; // 少ないうちは出さない（かえって寂しい）
+          return `<section class="section totals">
+            <div class="totals-line">
+              これまでに <strong>${tot.all}</strong> 個かたづけた${
+                tot.seconds >= 600
+                  ? `・<strong>${jpDuration(tot.seconds)}</strong> 手を動かした`
+                  : ""
+              }
+            </div>
+            ${
+              tot.recent
+                ? `<div class="totals-sub">この2週間で ${tot.recent} 個</div>`
+                : ""
+            }
+          </section>`;
+        })()
       }
 
       ${
@@ -232,6 +281,12 @@
       setTimeout(() => badge.classList.remove("is-bumped"), 500);
     }
     lastDoneCount = done.length;
+
+    /* 枠が戻されたことだけ伝える。空いた日数は数えないし、出さない。
+       「3日ぶりです」は事実だが、責めとして届く。 */
+    if (returned && !firstRun) {
+      toast("おかえり。今日のぶんを選び直そう。", 4000);
+    }
   }
 
   // ------------------------------------------------------------ 3枠が満杯
@@ -541,6 +596,10 @@
     }
     if (el.closest("#attic-toggle")) {
       atticOpen = !atticOpen;
+      return render();
+    }
+    if (el.closest("#fold-toggle")) {
+      foldedOpen = !foldedOpen;
       return render();
     }
     const drop = hit("drop");

@@ -121,8 +121,14 @@ window.Store = (function () {
   const newestFirst = (field) => (a, b) =>
     parse(b[field]) - parse(a[field]) || b.id - a.id;
 
+  /* 並びは created_at ではなく touched_at。
+   *
+   * 一度に7件しか見せないので、順序は「最近さわったもの」でないと
+   * 意味がない。とくに、間が空いて枠から戻したタスクは作成日が古く、
+   * created_at 順だと畳まれた側に沈んでしまう。それでは
+   * 「まだやるならその場で拾える」という復帰の設計が成立しない。 */
   function inboxTasks() {
-    return byStatus("inbox").sort(newestFirst("created_at"));
+    return byStatus("inbox").sort(newestFirst("touched_at"));
   }
 
   const getTask = (id) => load().tasks.find((t) => t.id === Number(id)) || null;
@@ -349,6 +355,39 @@ window.Store = (function () {
   }
 
   /* 放置された Inbox を静かにお蔵入りに。削除はしない。 */
+  /* 前回の「今日の3つ」を静かに「あとで」へ戻す。
+   *
+   * ADHDのリスト離脱は、ある日やめるのではなく連鎖で進む。
+   * 開かない日ができる → 戻るコストが跳ね上がる → そこで永久離脱、
+   * という順序で、確定するのは最後の一歩。
+   *
+   * 5日ぶりに開いて5日前の「今日の3つ」がそのまま残っていると、
+   * 画面が「お前はこれをやらなかった」と告げてくるうえに、
+   * 全部を仕分け直さないと再開できない。ここが最大の離脱点。
+   *
+   * だから戻るときの決断をゼロにする。枠は空け、前回の3つは
+   * touched_at を更新して「あとで」の先頭へ置く。まだやるなら
+   * その場で拾えるし、拾わなければ通常どおり7日で退避される。
+   * 空いた日数は数えないし、表示もしない。それ自体が責めになる。
+   */
+  function rolloverStaleToday() {
+    const today = dayKey();
+    // 集中中のタスクは動かさない。深夜4時をまたいで作業していると、
+    // 手をつけている最中に足元から枠が抜かれることになる。
+    const busy = activeSession();
+    const stale = todayTasks().filter(
+      (t) => t.today_key !== today && !(busy && busy.task_id === t.id)
+    );
+    stale.forEach((t) => {
+      t.status = "inbox";
+      t.slot_order = null;
+      t.today_key = null;
+      t.touched_at = iso(now()); // 戻した直後に自動退避されないように
+    });
+    if (stale.length) save();
+    return stale.length;
+  }
+
   function sweepArchive() {
     const cutoff = now().getTime() - ARCHIVE_DAYS * 86400 * 1000;
     const stale = byStatus("inbox").filter((t) => parse(t.touched_at).getTime() < cutoff);
@@ -358,6 +397,35 @@ window.Store = (function () {
   }
 
   const archivedCount = () => byStatus("archived").length;
+
+  /* 「あとで」に一度に見せる件数。
+   *
+   * Inbox の仕事は「頭から出すこと」であって「後で見返すこと」ではない。
+   * 全部見せると債務台帳になり、開くこと自体が嫌になる。
+   * 書き捨てたものを全部覚えている必要はない。 */
+  const INBOX_VISIBLE = 7;
+
+  /** 直近ぶんと、畳んでおくぶんに分ける */
+  function inboxSplit() {
+    const all = inboxTasks();
+    return { visible: all.slice(0, INBOX_VISIBLE), hidden: all.slice(INBOX_VISIBLE) };
+  }
+
+  /* これまでに片付けた累積。
+   *
+   * 間が空いた後に戻ってくる理由が要る。ただし率や目標にはしない。
+   * 「1日◯個」にした瞬間、達成できない日が失敗になる。
+   * 数えるのは積み上がった数だけ。 */
+  function totals() {
+    const done = byStatus("done");
+    const since = new Date(Date.now() - 13 * 864e5); // 今日を含む14日
+    return {
+      all: done.length,
+      recent: done.filter((t) => t.completed_at && parse(t.completed_at) >= since)
+        .length,
+      seconds: load().sessions.reduce((sum, s) => sum + elapsed(s), 0),
+    };
+  }
 
   const archivedTasks = () => byStatus("archived").sort(newestFirst("touched_at"));
 
@@ -422,7 +490,8 @@ window.Store = (function () {
     capture, promoteToToday, swapSlot, demoteToInbox, updateTask, roulette,
     startFocus, extendFocus, stopFocus, noteDistraction, completeTask,
     nextTodayTask, doneToday, movedSecondsToday, sweepArchive, archivedCount,
-    archivedTasks, dropTask, restoreTask,
+    archivedTasks, dropTask, restoreTask, rolloverStaleToday,
+    INBOX_VISIBLE, inboxSplit, totals,
     claimDayCelebration, reset, onExternalChange,
   };
 })();
