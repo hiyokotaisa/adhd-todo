@@ -1,13 +1,24 @@
-/* 完了演出。
-   ADHDの報酬系に即時フィードバックを返すのが目的。
-   ただし感覚過敏に配慮し、音はトグル可・モーション低減設定を尊重する。 */
+/* 演出。
+ *
+ * ADHDの報酬系に即時フィードバックを返すのが目的。ただし2つ守る。
+ *
+ *   1. 段階を分ける。全部を派手にすると何も特別でなくなる。
+ *        小 = 書き捨てた        … 頭から出せた。最も強化したい行動
+ *        中 = 1つ片付けた
+ *        大 = 今日の3つが空になった … このアプリの勝ち条件。1日1回だけ
+ *   2. 感覚過敏に配慮する。音はトグル可、モーション低減設定は尊重。
+ *      ただし低減時も「無反応」にはしない（一瞬の発色で返す）。
+ *
+ * 音源ファイルは持たない。全部その場で合成する。
+ */
 
 window.IK = window.IK || {};
 
 (function (IK) {
   "use strict";
 
-  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduced = () =>
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   IK.soundEnabled = function () {
     return localStorage.getItem("ik-sound") !== "off";
@@ -17,6 +28,8 @@ window.IK = window.IK || {};
     localStorage.setItem("ik-sound", next);
     return next === "on";
   };
+
+  // ------------------------------------------------------------------ 音
 
   let ctx = null;
   function audio() {
@@ -28,84 +41,179 @@ window.IK = window.IK || {};
     return ctx || null;
   }
 
-  /* 音声ファイルを同梱せず、その場で合成する。 */
-  function tone(freq, startOffset, duration, peak) {
+  /**
+   * @param {number} freq  周波数
+   * @param {number} at    何秒後に鳴らすか
+   * @param {number} dur   長さ
+   * @param {number} peak  音量
+   * @param {string} [type] 波形
+   */
+  function tone(freq, at, dur, peak, type) {
     const ac = audio();
     if (!ac) return;
-    const t0 = ac.currentTime + startOffset;
+    const t0 = ac.currentTime + at;
     const osc = ac.createOscillator();
     const gain = ac.createGain();
-    osc.type = "sine";
+    osc.type = type || "sine";
     osc.frequency.value = freq;
     gain.gain.setValueAtTime(0.0001, t0);
     gain.gain.exponentialRampToValueAtTime(peak, t0 + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     osc.connect(gain).connect(ac.destination);
     osc.start(t0);
-    osc.stop(t0 + duration + 0.02);
+    osc.stop(t0 + dur + 0.02);
   }
 
-  /* 完了音: C5 → E5 → G5 の上昇。短く、耳に痛くない音量で。 */
+  const N = { C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99, A5: 880, C6: 1046.5,
+              E6: 1318.5, G6: 1568, C4: 261.63, G4: 392 };
+
+  /* 書き捨てた。短く小さく、「しまった」感じ。
+     ここは1日に何十回も鳴るので、主張させない。 */
+  IK.playCapture = function () {
+    if (!IK.soundEnabled()) return;
+    tone(N.A5, 0, 0.09, 0.05);
+    tone(N.E6, 0.045, 0.12, 0.04);
+  };
+
+  /* 1つ片付けた。上昇する長三和音。 */
   IK.playDone = function () {
     if (!IK.soundEnabled()) return;
-    tone(523.25, 0.0, 0.18, 0.16);
-    tone(659.25, 0.06, 0.18, 0.15);
-    tone(783.99, 0.12, 0.34, 0.14);
+    tone(N.C5, 0, 0.18, 0.16);
+    tone(N.E5, 0.06, 0.18, 0.15);
+    tone(N.G5, 0.12, 0.34, 0.14);
+    tone(N.C4, 0.12, 0.5, 0.06, "triangle"); // 下に厚みを足す
   };
 
-  /* 目標時間に達したときの合図。完了音より柔らかく、下降させない。 */
+  /* 今日の3つが空になった。ここだけ長く、和音を重ねる。 */
+  IK.playFanfare = function () {
+    if (!IK.soundEnabled()) return;
+    [N.C5, N.E5, N.G5, N.C6, N.E6].forEach(function (f, i) {
+      tone(f, i * 0.075, 0.4, 0.13);
+    });
+    tone(N.G6, 0.42, 0.7, 0.09);
+    // 下で支える持続音
+    tone(N.C4, 0.0, 1.3, 0.07, "triangle");
+    tone(N.G4, 0.08, 1.2, 0.05, "triangle");
+  };
+
+  /* 目標時間に達した合図。急かさないよう、下降させず柔らかく。 */
   IK.playChime = function () {
     if (!IK.soundEnabled()) return;
-    tone(587.33, 0.0, 0.5, 0.09);
-    tone(880.0, 0.08, 0.5, 0.06);
+    tone(N.D5, 0, 0.5, 0.09);
+    tone(N.A5, 0.08, 0.5, 0.06);
   };
 
-  IK.particles = function (originEl) {
-    if (reduced) return;
+  /* 「続ける」を選んだとき。短く肯定するだけに留める。 */
+  IK.playExtend = function () {
+    if (!IK.soundEnabled()) return;
+    tone(N.G5, 0, 0.12, 0.07);
+    tone(N.C6, 0.05, 0.2, 0.06);
+  };
+
+  /* 今日の枠に入れた（引き受けた）。 */
+  IK.playCommit = function () {
+    if (!IK.soundEnabled()) return;
+    tone(N.E5, 0, 0.1, 0.07);
+    tone(N.A5, 0.05, 0.16, 0.06);
+  };
+
+  // ---------------------------------------------------------------- 粒子
+
+  const TIERS = {
+    small: { n: 8, dist: 46, size: 5, spin: 380 },
+    task: { n: 24, dist: 105, size: 8, spin: 640 },
+    day: { n: 64, dist: 230, size: 11, spin: 1150 },
+  };
+
+  function palette() {
+    /* 色は CSS 変数から取る。パレットを差し替えても演出だけ取り残されない。
+       ライト/ダークの切り替えにもそのまま追従する。 */
+    const css = getComputedStyle(document.documentElement);
+    return ["--accent", "--done", "--text"].map(function (v) {
+      return css.getPropertyValue(v).trim();
+    });
+  }
+
+  IK.particles = function (originEl, tierName) {
+    if (reduced()) return;
+    const tier = TIERS[tierName] || TIERS.task;
     const rect = originEl
       ? originEl.getBoundingClientRect()
       : { left: innerWidth / 2, top: innerHeight / 2, width: 0, height: 0 };
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    /* 色は CSS 変数から取る。パレットを差し替えても演出だけ取り残されない。
-       ライト/ダークの切り替えにもそのまま追従する。 */
-    const css = getComputedStyle(document.documentElement);
-    const colors = ["--accent", "--done", "--text"].map((v) =>
-      css.getPropertyValue(v).trim()
-    );
+    const colors = palette();
 
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < tier.n; i++) {
       const p = document.createElement("div");
       p.className = "particle";
-      p.style.left = cx + "px";
-      p.style.top = cy + "px";
-      p.style.background = colors[i % colors.length];
+      const size = tier.size * (0.5 + Math.random() * 0.9);
+      p.style.cssText =
+        "left:" + cx + "px;top:" + cy + "px;width:" + size +
+        "px;height:" + size + "px;background:" + colors[i % colors.length];
       document.body.appendChild(p);
 
-      const angle = (Math.PI * 2 * i) / 22 + Math.random() * 0.4;
-      const dist = 70 + Math.random() * 110;
+      const angle = (Math.PI * 2 * i) / tier.n + Math.random() * 0.5;
+      const dist = tier.dist * (0.55 + Math.random() * 0.75);
+      const dx = Math.cos(angle) * dist;
+      const dy = Math.sin(angle) * dist;
       p.animate(
         [
-          { transform: "translate(-50%,-50%) scale(1)", opacity: 1 },
+          { transform: "translate(-50%,-50%) scale(1)", opacity: 1, offset: 0 },
           {
             transform:
-              "translate(" +
-              (Math.cos(angle) * dist - 50) +
-              "%," +
-              (Math.sin(angle) * dist + 40 - 50) +
-              "%) scale(0.2)",
+              "translate(" + (dx - size / 2) + "px," + (dy * 0.75 - size / 2) +
+              "px) scale(0.85)",
+            opacity: 1,
+            offset: 0.45,
+          },
+          {
+            /* 最後は少し落ちる。まっすぐ消えるより、物として見える。 */
+            transform:
+              "translate(" + (dx * 1.12 - size / 2) + "px," +
+              (dy * 0.75 + dist * 0.42 - size / 2) + "px) scale(0.2)",
             opacity: 0,
+            offset: 1,
           },
         ],
-        { duration: 620 + Math.random() * 220, easing: "cubic-bezier(.2,.7,.3,1)" }
+        {
+          duration: tier.spin * (0.75 + Math.random() * 0.5),
+          easing: "cubic-bezier(.15,.7,.35,1)",
+        }
       ).onfinish = function () {
         p.remove();
       };
     }
   };
 
-  IK.celebrate = function (originEl) {
-    IK.playDone();
-    IK.particles(originEl);
+  // ------------------------------------------------------------ 発色
+
+  /* モーション低減時でも無反応にしないための一瞬の発色。
+     CSS transition ではなく JS のタイマーで消すので、
+     transition を殺す低減設定下でも効く。 */
+  IK.flash = function (el, kind) {
+    if (!el) return;
+    const cls = "flash-" + (kind || "accent");
+    el.classList.remove(cls);
+    void el.offsetWidth; // 連続発火でも必ず再生させる
+    el.classList.add(cls);
+    setTimeout(function () {
+      el.classList.remove(cls);
+    }, 520);
+  };
+
+  // ------------------------------------------------------------ まとめ
+
+  /**
+   * @param {Element|null} originEl 起点の要素
+   * @param {'small'|'task'|'day'} [tier]
+   */
+  IK.celebrate = function (originEl, tier) {
+    tier = tier || "task";
+    if (tier === "day") IK.playFanfare();
+    else if (tier === "small") IK.playCapture();
+    else IK.playDone();
+    IK.particles(originEl, tier);
+    if (reduced()) IK.flash(originEl, tier === "day" ? "accent" : "done");
   };
 })(window.IK);

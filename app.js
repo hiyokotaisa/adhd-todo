@@ -32,9 +32,33 @@
   // ---------------------------------------------------------------- 描画
 
   let selectedId = null;
+  const completing = new Set(); // 完了アニメーション中のタスク（二重発火よけ）
+  let lastDoneCount = null;
 
+  /* pathLength="1" にしておくと、線の長さに依らず dashoffset 1→0 で
+     「チェックが描かれる」アニメーションを書ける。 */
   const CHECK_SVG =
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+    '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+    '<path pathLength="1" d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+
+  /* 見出しのアイコン。3つが一目で別物と分かる形にする
+     （丸 / 線 / 四角）。細部は 14px では潰れるので持たせない。 */
+  const icon = (body) =>
+    '<svg class="section-icon" viewBox="0 0 24 24" aria-hidden="true">' +
+    body +
+    "</svg>";
+  const ICON = {
+    // 狙いを定める = 今日引き受けた3つ
+    today: icon('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>'),
+    // ただの一覧 = まだ引き受けていないもの。
+    // 線の間隔は詰めない。詰めると小さい表示で潰れて「＝」に見える。
+    later: icon('<path d="M4.5 6h15M4.5 12h15M4.5 18h9"/>'),
+    // 箱に入ったチェック = 片付いたもの
+    done: icon(
+      '<path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/>' +
+        '<path d="M8.5 11.5l3.5 3.5L21 6.5"/>'
+    ),
+  };
 
   function slotHtml(task, i, session) {
     if (!task) {
@@ -123,7 +147,7 @@
 
     $("#board").innerHTML = `
       <section class="section">
-        <h2 class="section-title">今日の3つ</h2>
+        <h2 class="section-title">${ICON.today}<span>今日の3つ</span></h2>
         <div class="slots">${slots.map((t, i) => slotHtml(t, i + 1, session)).join("")}</div>
         <div class="actions">
           <button class="btn btn-primary" id="start-btn" ${hasToday ? "" : "disabled"}>
@@ -137,7 +161,7 @@
       </section>
 
       <section class="section">
-        <h2 class="section-title">あとで</h2>
+        <h2 class="section-title">${ICON.later}<span>あとで</span></h2>
         <div class="inbox" id="inbox-list">
           ${inboxHtml}
           <button type="button" class="item-add" id="add-inbox">
@@ -148,7 +172,7 @@
       </section>
 
       <section class="section">
-        <h2 class="section-title">今日やったこと</h2>
+        <h2 class="section-title">${ICON.done}<span>今日やったこと</span>${done.length ? `<span class="count-badge" id="done-count">${done.length}</span>` : ""}</h2>
         ${doneHtml}
         ${
           archived
@@ -159,6 +183,15 @@
 
     const d = new Date();
     $("#today-date").textContent = `${d.getMonth() + 1}/${d.getDate()}`;
+
+    /* 「あとで」の件数は出さないが、片付けた数は出す。
+       溜まった数を突きつけるのは害だが、増えた数を見せるのは報酬になる。 */
+    const badge = $("#done-count");
+    if (badge && lastDoneCount !== null && done.length > lastDoneCount) {
+      badge.classList.add("is-bumped");
+      setTimeout(() => badge.classList.remove("is-bumped"), 500);
+    }
+    lastDoneCount = done.length;
   }
 
   // ------------------------------------------------------------ 3枠が満杯
@@ -189,12 +222,56 @@
       return;
     }
     render();
+    // 「引き受けた」瞬間が分かるように、入った枠を光らせる
+    IK.playCommit();
+    IK.flash(document.querySelector('.slot[data-task-id="' + id + '"]'), "accent");
   }
 
-  function complete(id, originEl) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const reduced = () =>
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* 完了は「消えた」ではなく「片付けた」と感じさせたい。
+     再描画で行が突然消えると手応えが残らないので、
+     チェックが描かれる → 行が畳まれる、を見せてから作り直す。 */
+  async function complete(id, originEl) {
+    const task = Store.getTask(id);
+    if (!task || completing.has(id)) return;
+    completing.add(id);
+    const wasToday = task.status === "today";
+
+    const row = originEl && originEl.closest ? originEl.closest(".slot, .item") : null;
+    const check = row ? row.querySelector(".check") : null;
+
+    if (check) check.classList.add("is-checking");
+    IK.celebrate(check || originEl, "task");
+
+    if (row && !reduced()) {
+      await sleep(240);
+      row.classList.add("is-clearing");
+      await sleep(240);
+    } else {
+      await sleep(120);
+    }
+
     Store.completeTask(id);
-    IK.celebrate(originEl || null);
+    completing.delete(id);
+
+    // 今日の枠が空になった。このアプリの勝ち条件なので、ここだけ別格にする。
+    if (Store.claimDayCelebration(wasToday)) {
+      render();
+      dayCleared();
+      return;
+    }
     render();
+  }
+
+  function dayCleared() {
+    IK.celebrate(null, "day");
+    const banner = $("#day-cleared");
+    if (!banner) return;
+    banner.hidden = false;
+    setTimeout(() => (banner.hidden = true), 5200);
   }
 
   // ------------------------------------------------------------ キャプチャ
@@ -223,18 +300,31 @@
     e.preventDefault();
     const title = $("#capture-input").value;
     const inFocus = isFocusView();
+    const slot = captureSlot;
     const t = Store.capture(title, captureSlot);
     closeCapture();
     if (!t) return;
+
+    // 頭から出せたこと自体を毎回ほめる。最も強化したい行動なので。
+    // ただし1日に何十回も鳴るため、音も粒子も最小の段階に留める。
+    IK.celebrate(null, "small");
+
     // 集中中の書き捨ては「脱線」として記録し、画面は再描画しない。
     // タイマーを止めないことが最優先。
     if (inFocus) {
       Store.noteDistraction();
-      toast("あとで、に入れた");
+      toast("逃がした。集中に戻ろう。");
       return;
     }
     render();
-    toast("あとで、に入れた");
+    // 入ったものがどれか分かるよう、その行を一瞬光らせる
+    IK.flash(
+      slot
+        ? document.querySelector('.slot[data-task-id="' + t.id + '"]')
+        : document.querySelector('#inbox-list .item[data-task-id="' + t.id + '"]'),
+      "accent"
+    );
+    toast(slot ? "今日の" + slot + "番に入れた" : "あとで、に入れた");
   });
 
   // ---------------------------------------------------------------- トースト
@@ -257,7 +347,12 @@
     const s = Store.startFocus(taskId, seconds);
     if (!s) return;
     chimed = s.planned_seconds === null;
-    $("#focus-view").hidden = false;
+    const view = $("#focus-view");
+    view.hidden = false;
+    // 瞬間的に差し替えるとモード変化に気づけない。一拍かけて「入る」。
+    view.classList.remove("is-entering");
+    void view.offsetWidth;
+    view.classList.add("is-entering");
     document.body.classList.add("focus-body");
     paintFocus();
     clearInterval(timerId);
@@ -325,10 +420,19 @@
     const s = Store.activeSession();
     if (!s) return;
     Store.completeTask(s.task_id);
-    IK.celebrate($("#focus-timer"));
-    // 演出を見せてから戻る。ここを詰めると達成感が消える。
     clearInterval(timerId);
-    setTimeout(() => exitFocus(false), 750);
+
+    // フォーカス中のタスクは必ず今日の枠にいる
+    const cleared = Store.claimDayCelebration(true);
+    IK.celebrate($("#focus-timer"), cleared ? "day" : "task");
+    $("#focus-root").classList.add("is-done");
+
+    // 演出を見せてから戻る。ここを詰めると達成感が消える。
+    setTimeout(() => {
+      $("#focus-root").classList.remove("is-done");
+      exitFocus(false);
+      if (cleared) dayCleared();
+    }, cleared ? 1500 : 800);
   }
 
   function focusNext() {
@@ -345,6 +449,7 @@
 
   function extend() {
     Store.extendFocus();
+    IK.playExtend();
     $("#still-going").hidden = true;
     $("#focus-timer").classList.add("is-overtime");
     tick();
@@ -543,7 +648,11 @@
      GitHub Pages はサブパスに置かれるので、登録も相対パスで行う。 */
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").then((reg) => {
+      /* updateViaCache:'none' を付けないと、GitHub Pages が返す
+         max-age=600 のせいで更新の検知が最大10分遅れる。 */
+      navigator.serviceWorker
+        .register("./sw.js", { updateViaCache: "none" })
+        .then((reg) => {
         reg.addEventListener("updatefound", () => {
           const sw = reg.installing;
           if (!sw) return;

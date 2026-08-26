@@ -336,3 +336,55 @@ test("壊れた localStorage から復帰する", () => {
   assert.ok(h.Store.capture("復帰後も書ける"));
   assert.equal(h.Store.inboxTasks().length, 1);
 });
+
+// ------------------------------------------- 「今日の3つを片付けた」演出
+
+test("今日の枠が空になったら演出を出す", () => {
+  const { Store } = setup();
+  const [a] = seed(Store, 1);
+  Store.promoteToToday(a.id);
+  assert.equal(Store.claimDayCelebration(true), false); // まだ残っている
+  Store.completeTask(a.id);
+  assert.equal(Store.claimDayCelebration(true), true);
+});
+
+test("演出は1日1回だけ（繰り返すと価値が擦り切れる）", () => {
+  const { Store } = setup();
+  const [a, b] = seed(Store, 2);
+  Store.promoteToToday(a.id);
+  Store.completeTask(a.id);
+  assert.equal(Store.claimDayCelebration(true), true);
+
+  // 1つ足して1つ片付ける、を繰り返しても2回目は出ない
+  Store.promoteToToday(b.id);
+  Store.completeTask(b.id);
+  assert.equal(Store.claimDayCelebration(true), false);
+});
+
+test("何も終えていない日には出さない", () => {
+  const { Store } = setup();
+  seed(Store, 2); // 「あとで」に積んだだけ
+  assert.equal(Store.claimDayCelebration(true), false);
+});
+
+test("日が変われば、また出せる", () => {
+  const h = setup();
+  const [a] = seed(h.Store, 1);
+  h.Store.promoteToToday(a.id);
+  h.Store.completeTask(a.id);
+  assert.equal(h.Store.claimDayCelebration(true), true);
+
+  const db = h.dump();
+  db.celebratedDay = "2020-01-01"; // 前に出したのは昔
+  assert.equal(reopenWith(db).Store.claimDayCelebration(true), true);
+});
+
+test("「あとで」から直接片付けただけでは大きい演出を出さない", () => {
+  // 今日の枠は元から空なので、条件だけ見ると成立してしまう。
+  const { Store } = setup();
+  const [a] = seed(Store, 1);
+  Store.completeTask(a.id);
+  assert.equal(Store.todayTasks().length, 0);
+  assert.equal(Store.doneToday().length, 1);
+  assert.equal(Store.claimDayCelebration(false), false);
+});

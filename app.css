@@ -122,13 +122,46 @@ button { cursor: pointer; border: none; background: none; }
 .today-date { font-size: 13px; color: var(--text-faint); }
 
 .section { margin-bottom: 40px; }
-/* 見出しは領域の境界を作るのが仕事。薄すぎると2つのリストが地続きに見える。 */
+/* 見出しは領域の境界を作るのが仕事。薄すぎると2つのリストが地続きに見える。
+   アイコンを付けて、走り読みでも3つの領域が区別できるようにする。 */
 .section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.14em;
   color: var(--text-dim);
   margin: 0 0 12px;
+}
+.section-icon {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 「あとで」の件数は出さないが、片付けた数は出す。
+   溜まった数を突きつけるのは害だが、増えた数を見せるのは報酬になる。 */
+.count-badge {
+  margin-left: 2px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--done);
+  color: var(--bg);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.count-badge.is-bumped { animation: bump 460ms cubic-bezier(.2,1.6,.4,1); }
+@keyframes bump {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.55); }
+  100% { transform: scale(1); }
 }
 
 /* ---------- 今日の3枠 ---------- */
@@ -291,6 +324,41 @@ button { cursor: pointer; border: none; background: none; }
 .check:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* 押した瞬間にチェックが引かれる。
+   「消えた」ではなく「片付けた」と感じさせるための一拍。 */
+/* 既定では線を隠しておき、hover と押下時にだけ引く。 */
+.check svg path { stroke-dasharray: 1; stroke-dashoffset: 1; }
+.check:hover svg path { stroke-dashoffset: 0; transition: stroke-dashoffset 180ms ease-out; }
+.check.is-checking {
+  border-color: var(--done);
+  background: var(--done);
+  color: var(--bg);
+  opacity: 1;
+  transform: scale(1.12);
+}
+.check.is-checking svg path { animation: draw-check 240ms ease-out forwards; }
+@keyframes draw-check { to { stroke-dashoffset: 0; } }
+
+/* 完了した行が畳まれてから消える */
+.is-clearing {
+  animation: clear-row 240ms ease-in forwards;
+  overflow: hidden;
+}
+@keyframes clear-row {
+  to { opacity: 0; transform: translateX(14px) scale(0.97); }
+}
+
+/* 一瞬の発色。どの行が動いたのかを示す。
+   animation ではなく静的な塗りで書く。animation にすると
+   prefers-reduced-motion の一括指定に殺され、低減設定の人だけ
+   何の反応も得られなくなる。class は JS のタイマーで外す。 */
+.flash-accent {
+  background-color: color-mix(in srgb, var(--accent) 24%, transparent) !important;
+}
+.flash-done {
+  background-color: color-mix(in srgb, var(--done) 24%, transparent) !important;
 }
 
 .act {
@@ -541,6 +609,19 @@ body.focus-body { overflow: hidden; }
   overflow: auto;
 }
 .focus-view[hidden] { display: none; }
+/* 瞬間的に差し替えるとモード変化に気づけない。一拍かけて入る。 */
+.focus-view.is-entering { animation: focus-in 220ms cubic-bezier(.2,.8,.3,1); }
+@keyframes focus-in {
+  from { opacity: 0; transform: scale(1.03); }
+  to { opacity: 1; transform: none; }
+}
+/* フォーカス中に完了したとき、画面ごと手応えを返す */
+.focus.is-done { animation: focus-done 620ms cubic-bezier(.2,1.4,.4,1); }
+@keyframes focus-done {
+  0% { transform: scale(1); }
+  22% { transform: scale(1.06); }
+  100% { transform: scale(1); opacity: 0.35; }
+}
 
 .focus {
   min-height: 100vh;
@@ -663,8 +744,6 @@ body.focus-body { overflow: hidden; }
 
 .particle {
   position: fixed;
-  width: 8px;
-  height: 8px;
   border-radius: 50%;
   pointer-events: none;
   z-index: 300;
@@ -739,4 +818,39 @@ body.focus-body { overflow: hidden; }
   .item-add { padding-left: var(--pad-x); }
 
   .focus-hints { gap: 14px; font-size: 11.5px; }
+}
+
+/* ---------- 今日の3つを片付けた ---------- */
+/* このアプリの勝ち条件。1日1回しか出さないので、ここだけ別格に扱う。 */
+
+.day-cleared {
+  position: fixed;
+  left: 50%;
+  top: 34%;
+  transform: translate(-50%, -50%);
+  z-index: 320;
+  padding: 26px 38px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  box-shadow: 0 24px 70px rgba(46, 52, 64, 0.55);
+  text-align: center;
+  pointer-events: none;
+  animation: day-in 420ms cubic-bezier(.2,1.5,.4,1);
+}
+.day-cleared[hidden] { display: none; }
+.day-cleared-title {
+  font-size: clamp(1.4rem, 5vw, 2.1rem);
+  font-weight: 700;
+  color: var(--accent);
+  line-height: 1.3;
+}
+.day-cleared-note {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+@keyframes day-in {
+  from { opacity: 0; transform: translate(-50%, -46%) scale(0.9); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 }

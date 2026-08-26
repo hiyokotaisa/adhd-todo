@@ -18,7 +18,13 @@ window.Store = (function () {
   const ARCHIVE_DAYS = 7;
   const DEFAULT_FOCUS_SECONDS = 5 * 60; // 25分ではなく5分。着手の要求量を最小に
 
-  const empty = () => ({ v: 1, nextId: 1, tasks: [], sessions: [] });
+  const empty = () => ({
+    v: 1,
+    nextId: 1,
+    tasks: [],
+    sessions: [],
+    celebratedDay: null, // 「今日の3つを片付けた」演出を出した日
+  });
 
   let db = null;
 
@@ -348,6 +354,26 @@ window.Store = (function () {
 
   const archivedCount = () => byStatus("archived").length;
 
+  /* 「今日の3つが空になった」演出を出してよいかを判定し、出すなら記録する。
+   *
+   * 1日1回に絞る。ADHDでは「1つ足して1つ片付ける」を繰り返す使い方が
+   * 普通に起きるので、そのたびに大きな演出を出すと数回で価値が擦り切れる。
+   * ここが擦り切れると、アプリ全体の勝ち条件が消える。
+   */
+  function claimDayCelebration(clearedFromToday) {
+    const d = load();
+    const today = dayKey();
+    // 「あとで」から直接片付けただけでは出さない。今日の枠は元から
+    // 空なので、条件だけ見ると成立してしまう。
+    if (!clearedFromToday) return false;
+    if (d.celebratedDay === today) return false;
+    if (todayTasks().length > 0) return false; // まだ残っている
+    if (doneToday().length === 0) return false; // 今日は何も終えていない
+    d.celebratedDay = today;
+    save();
+    return true;
+  }
+
   function reset() {
     db = empty();
     save();
@@ -360,6 +386,6 @@ window.Store = (function () {
     capture, promoteToToday, swapSlot, demoteToInbox, updateTask, roulette,
     startFocus, extendFocus, stopFocus, noteDistraction, completeTask,
     nextTodayTask, doneToday, movedSecondsToday, sweepArchive, archivedCount,
-    reset, onExternalChange,
+    claimDayCelebration, reset, onExternalChange,
   };
 })();
