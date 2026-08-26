@@ -611,3 +611,113 @@ test("集中中のタスクは、日付をまたいでも枠から抜かない",
   assert.equal(s2.Store.getTask(b.id).status, "inbox");
   assert.ok(s2.Store.activeSession());
 });
+
+// ---------------------------------------------------- 次の一歩（進捗）
+
+test("一歩すすんでも、タスクは完了しない", () => {
+  /* ここを分けないと、「アプリを実装する」に「設計案を書く」と書いて
+     始め、設計案を書き終えて完了を押した時点で、タスク全体が
+     片付いたことになってしまう。 */
+  const { Store } = setup();
+  const [a] = seed(Store, 1);
+  Store.updateTask(a.id, { first_step: "設計案を書く" });
+  Store.promoteToToday(a.id);
+  Store.startFocus(a.id);
+
+  Store.advanceStep(a.id, "データモデルを決める");
+
+  assert.equal(Store.getTask(a.id).status, "today"); // 終わっていない
+  assert.equal(Store.doneToday().length, 0); // 実績を汚さない
+  assert.equal(Store.activeSession(), null); // セッションは閉じる
+});
+
+test("次の一歩に書き換わる", () => {
+  const { Store } = setup();
+  const [a] = seed(Store, 1);
+  Store.updateTask(a.id, { first_step: "設計案を書く" });
+  Store.startFocus(a.id);
+  Store.advanceStep(a.id, "データモデルを決める");
+  assert.equal(Store.getTask(a.id).first_step, "データモデルを決める");
+});
+
+test("次の一歩を書かなくてもよい（強制しない）", () => {
+  const { Store } = setup();
+  const [a] = seed(Store, 1);
+  Store.updateTask(a.id, { first_step: "設計案を書く" });
+  Store.startFocus(a.id);
+  Store.advanceStep(a.id, "");
+  assert.equal(Store.getTask(a.id).first_step, null);
+  assert.equal(Store.stepCount(a.id), 1); // 歩みは残る
+});
+
+test("やった一歩が記録される（書き換えても消えない）", () => {
+  // 大きなタスクが「ずっと終わらないもの」に見えないようにするため。
+  const { Store } = setup();
+  const [a] = seed(Store, 1);
+  Store.updateTask(a.id, { first_step: "設計案を書く" });
+
+  Store.startFocus(a.id);
+  Store.advanceStep(a.id, "データモデルを決める");
+  Store.startFocus(a.id);
+  Store.advanceStep(a.id, "画面を作る");
+  Store.startFocus(a.id);
+  Store.advanceStep(a.id, null);
+
+  assert.equal(Store.stepCount(a.id), 3);
+  assert.deepEqual(Store.stepsOf(a.id).map((s) => s.step), [
+    "画面を作る",
+    "データモデルを決める",
+    "設計案を書く",
+  ]);
+});
+
+test("一歩の記録は、そのとき指していた内容が残る", () => {
+  const { Store } = setup();
+  const [a] = seed(Store, 1);
+  Store.updateTask(a.id, { first_step: "freeeにログインする" });
+  Store.startFocus(a.id);
+  Store.advanceStep(a.id, "去年のPDFを探す");
+  // 記録されるのは「やったこと」であって「次にやること」ではない
+  assert.equal(Store.stepsOf(a.id)[0].step, "freeeにログインする");
+});
+
+test("完了で終えた分は歩みに数えない", () => {
+  const { Store } = setup();
+  const [a] = seed(Store, 1);
+  Store.updateTask(a.id, { first_step: "設計案を書く" });
+  Store.startFocus(a.id);
+  Store.completeTask(a.id);
+  assert.equal(Store.stepCount(a.id), 0);
+  assert.equal(Store.doneToday().length, 1);
+});
+
+test("今日すすんだ歩みを、完了していないタスクぶんも拾える", () => {
+  // 予定通りいかなくても「これだけ動いた」を見せる既存方針と一貫させる。
+  const { Store } = setup();
+  const [a, b] = seed(Store, 2);
+  Store.updateTask(a.id, { first_step: "設計案を書く" });
+  Store.updateTask(b.id, { first_step: "見積を出す" });
+  Store.startFocus(a.id);
+  Store.advanceStep(a.id, "次");
+  Store.startFocus(b.id);
+  Store.advanceStep(b.id, "次");
+
+  const today = Store.stepsToday();
+  assert.equal(today.length, 2);
+  assert.deepEqual(today.map((s) => s.step).sort(), ["見積を出す", "設計案を書く"]);
+  assert.ok(today.every((s) => s.task.status !== "done"));
+});
+
+test("一歩ぶんの時間も「手を動かした」に含まれる", () => {
+  const h = setup();
+  const [a] = seed(h.Store, 1);
+  h.Store.updateTask(a.id, { first_step: "設計案を書く" });
+  h.Store.startFocus(a.id);
+  const db = h.dump();
+  db.sessions[0].started_at = new Date(Date.now() - 20 * 60000).toISOString();
+
+  const s2 = reopenWith(db);
+  s2.Store.advanceStep(a.id, "次");
+  const moved = s2.Store.movedSecondsToday();
+  assert.ok(moved >= 1180 && moved <= 1220, `moved=${moved}`);
+});

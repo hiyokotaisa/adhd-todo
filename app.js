@@ -35,6 +35,7 @@
   const completing = new Set(); // 完了アニメーション中のタスク（二重発火よけ）
   let lastDoneCount = null;
   let atticOpen = false;
+  let pendingStep = null; // 一歩終えて、次の一歩を聞いている最中
   let foldedOpen = false;
 
   /* pathLength="1" にしておくと、線の長さに依らず dashoffset 1→0 で
@@ -72,9 +73,17 @@
     }
     const isActive = session && session.task_id === task.id;
     const secs = Store.focusSeconds(task);
+    const steps = Store.stepCount(task.id);
+    /* 何歩すすんだかを出す。大きなタスクは1回では終わらないので、
+       完了だけを見せていると「ずっと終わらないもの」になってしまう。 */
+    const progress = steps
+      ? `<span class="chip chip-step">${steps}歩</span>`
+      : secs
+      ? `<span class="chip">${esc(jpDuration(secs))}</span>`
+      : "";
     const side = isActive
-      ? '<span class="chip chip-now">いま</span>'
-      : (secs ? `<span class="chip">${esc(jpDuration(secs))}</span>` : "") +
+      ? `${steps ? `<span class="chip chip-step">${steps}歩</span>` : ""}<span class="chip chip-now">いま</span>`
+      : progress +
         `<button class="act act-start" data-start="${task.id}">はじめる</button>`;
 
     return `<div class="slot ${isActive ? "is-active" : ""}" data-task-id="${task.id}">
@@ -88,7 +97,8 @@
           <span class="slot-step-arrow" aria-hidden="true">→</span>
           <input class="slot-step-input" type="text" data-step="${task.id}"
                  value="${esc(task.first_step || "")}"
-                 placeholder="まず何に触る？" autocomplete="off" spellcheck="false">
+                 placeholder="${steps ? "つぎは何に触る？" : "まず何に触る？"}"
+                 autocomplete="off" spellcheck="false">
         </div>
       </div>
       <div class="slot-side">
@@ -139,11 +149,13 @@
             : "頭の中、空っぽ。いいね。"
         }</div>`;
 
-    const hasDone = done.length > 0 || moved > 0;
+    const steps = Store.stepsToday();
+    const hasDone = done.length > 0 || moved > 0 || steps.length > 0;
     const doneHtml = hasDone
         ? `<div class="done-summary">${
             [
               done.length ? done.length + "件 かたづけた" : "",
+              steps.length ? steps.length + "歩 すすんだ" : "",
               moved ? jpDuration(moved) + " 手を動かした" : "",
             ]
               .filter(Boolean)
@@ -154,7 +166,18 @@
               (t) =>
                 `<li><span class="done-check">✓</span><span>${esc(t.title)}</span></li>`
             )
-            .join("")}</ul>`
+            .join("")}${
+            /* 完了していないタスクの前進も並べる。
+               予定どおりいかなくても「これだけ動いた」を見せる方針と一貫させる。 */
+            steps
+              .map(
+                (s) =>
+                  `<li class="done-step"><span class="done-arrow">→</span><span>${esc(
+                    s.step
+                  )}<span class="done-of">（${esc(s.task.title)}）</span></span></li>`
+              )
+              .join("")
+          }</ul>`
       : "";
 
     $("#board").innerHTML = `
@@ -372,6 +395,7 @@
   // ------------------------------------------------------------ キャプチャ
 
   const isFocusView = () => !$("#focus-view").hidden;
+  const isStepPrompt = () => !$("#next-step-overlay").hidden;
   let captureSlot = null;
 
   function openCapture(slot) {
@@ -475,6 +499,18 @@
     $("#still-note").textContent =
       Math.round((s.planned_seconds || Store.DEFAULT_FOCUS_SECONDS) / 60) +
       "分やった。それで十分えらい。";
+
+    /* 「次の一歩」が書いてあるなら、それは「つづきがある」の合図。
+       そのときは Space を「一歩すすんだ」に割り当てる。
+       空なら、終わったら完了なので Space は「できた」。
+       誤ってタスク全体を完了させる事故を、既定の側で防ぐ。 */
+    const multi = !!t.first_step;
+    $("#focus-advance").hidden = !multi;
+    $("#k-step").textContent = "Space";
+    $("#k-done").textContent = multi ? "D" : "Space";
+    $("#focus-done").firstChild.nextSibling.textContent = multi
+      ? " これで終わり"
+      : " できた";
   }
 
   function tick() {
@@ -509,6 +545,35 @@
     document.body.classList.remove("focus-body");
     document.title = "いま、これ — ADHDのためのタスク管理";
     render();
+  }
+
+  /* 一歩すすんだ。タスクは完了させない。
+     一歩終えたこの瞬間が、次の一歩をいちばん明確に言える瞬間なので、
+     ここで1行だけ聞く。書かなくてもよい。 */
+  function focusAdvance() {
+    const s = Store.activeSession();
+    if (!s) return;
+    const task = Store.getTask(s.task_id);
+    const did = task.first_step;
+    if (!did) return focusComplete(); // 指しているものが無ければ完了と同じ
+
+    clearInterval(timerId);
+    // 完了より軽い演出にする。段階を潰さないため。
+    IK.celebrate($("#focus-timer"), "task");
+    pendingStep = { taskId: task.id, did: did };
+    $("#next-step-did").textContent = did;
+    $("#next-step-input").value = "";
+    $("#next-step-overlay").hidden = false;
+    $("#next-step-input").focus();
+  }
+
+  function finishAdvance(nextStep) {
+    if (!pendingStep) return;
+    Store.advanceStep(pendingStep.taskId, nextStep);
+    pendingStep = null;
+    $("#next-step-overlay").hidden = true;
+    exitFocus(false);
+    toast("一歩すすんだ。ここでやめてもいい。", 3000);
   }
 
   function focusComplete() {
@@ -550,7 +615,12 @@
     tick();
   }
 
+  $("#focus-advance").addEventListener("click", focusAdvance);
   $("#focus-done").addEventListener("click", focusComplete);
+  $("#next-step-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    finishAdvance($("#next-step-input").value);
+  });
   $("#focus-next").addEventListener("click", focusNext);
   $("#focus-exit").addEventListener("click", () => exitFocus(true));
   $("#focus-capture").addEventListener("click", () => openCapture());
@@ -574,6 +644,7 @@
   document.addEventListener("click", (e) => {
     const el = e.target;
     if (!el.closest) return;
+    if (el.id === "next-step-overlay") return finishAdvance("");
     if (el.id === "capture-overlay") return closeCapture();
     if (el.id === "help-overlay") return ($("#help-overlay").hidden = true);
 
@@ -715,11 +786,13 @@
       return openCapture();
     }
 
+    const stepOpen = !$("#next-step-overlay").hidden;
     if (e.key === "Escape") {
+      if (stepOpen) return (e.preventDefault(), finishAdvance(""));
       if (captureOpen) return (e.preventDefault(), closeCapture());
       if (helpOpen) return (e.preventDefault(), ($("#help-overlay").hidden = true));
     }
-    if (captureOpen || helpOpen) return;
+    if (captureOpen || helpOpen || stepOpen) return;
 
     // その場編集は Enter で確定して抜ける（change が発火する）
     if (e.key === "Enter" && !e.isComposing) {
@@ -741,7 +814,13 @@
       // 「まだいける？」が出ている間は Enter が既定＝続ける。
       // 止まる方をわざわざ選ばせない。
       if (!$("#still-going").hidden && e.key === "Enter") return (e.preventDefault(), extend());
-      if (e.key === " ") return (e.preventDefault(), focusComplete());
+      if (e.key === " ") {
+        e.preventDefault();
+        // 「次の一歩」が書いてあれば、Space は一歩ぶん。
+        // 既定の側で、誤ってタスク全体を完了させないようにする。
+        return $("#focus-advance").hidden ? focusComplete() : focusAdvance();
+      }
+      if (e.key === "d" || e.key === "D") return (e.preventDefault(), focusComplete());
       if (e.key === "ArrowRight") return (e.preventDefault(), focusNext());
       if (e.key === "Escape") return (e.preventDefault(), exitFocus(true));
       return;

@@ -166,7 +166,6 @@ window.Store = (function () {
       id: d.nextId++,
       title: title.slice(0, 255),
       first_step: null,
-      size: "m",
       status: "inbox",
       slot_order: null,
       today_key: null,
@@ -274,6 +273,11 @@ window.Store = (function () {
       ended_at: null,
       planned_seconds: seconds == null ? DEFAULT_FOCUS_SECONDS : seconds,
       outcome: null,
+      /* このセッションで何に手をつけたか。
+         first_step は「最初の一歩」ではなく「いま指している次の一歩」で、
+         一歩終えるたびに書き換わる。書き換える前にここへ写しておかないと、
+         何を積み上げたのかが残らない。 */
+      step: t.first_step || null,
     };
     d.sessions.push(s);
     t.touched_at = iso(now());
@@ -313,6 +317,51 @@ window.Store = (function () {
       t.distraction_count = (t.distraction_count || 0) + 1;
       save();
     }
+  }
+
+  /* 一歩すすんだ。タスクは完了させない。
+   *
+   * 「アプリを実装する」に「設計案を書く」と書いて始め、設計案を書き終えた。
+   * 終わったのは一歩であってタスクではない。ここを分けないと、
+   * 一歩やっただけでタスクが片付いたことになり、
+   * 「今日やったこと」が信用できなくなる。
+   *
+   * 次の一歩は、いま一歩終えたこの瞬間がいちばん明確なので、
+   * ここで受け取って first_step を書き換える。書かなくてもよい。
+   */
+  function advanceStep(id, nextStep) {
+    const t = getTask(id);
+    if (!t) return null;
+    const s = activeSession();
+    if (s && s.task_id === t.id) close(s, "step");
+    t.first_step = (nextStep || "").trim().slice(0, 255) || null;
+    t.touched_at = iso(now());
+    save();
+    return t;
+  }
+
+  /** そのタスクで積み上げた歩み（新しい順） */
+  function stepsOf(taskId) {
+    return load()
+      .sessions.filter(
+        (s) => s.task_id === Number(taskId) && s.outcome === "step" && s.step
+      )
+      .sort(newestFirst("started_at"));
+  }
+
+  /** 何歩すすんだか */
+  const stepCount = (taskId) => stepsOf(taskId).length;
+
+  /** 今日すすんだ歩み（完了していないタスクの前進も見せるため） */
+  function stepsToday() {
+    const since = dayStartedAt();
+    return load()
+      .sessions.filter(
+        (s) => s.outcome === "step" && s.step && parse(s.started_at) >= since
+      )
+      .sort(newestFirst("started_at"))
+      .map((s) => ({ ...s, task: getTask(s.task_id) }))
+      .filter((s) => s.task);
   }
 
   function completeTask(id) {
@@ -491,6 +540,7 @@ window.Store = (function () {
     startFocus, extendFocus, stopFocus, noteDistraction, completeTask,
     nextTodayTask, doneToday, movedSecondsToday, sweepArchive, archivedCount,
     archivedTasks, dropTask, restoreTask, rolloverStaleToday,
+    advanceStep, stepsOf, stepCount, stepsToday,
     INBOX_VISIBLE, inboxSplit, totals,
     claimDayCelebration, reset, onExternalChange,
   };

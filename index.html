@@ -61,10 +61,28 @@
     </div>
   </main>
   <div class="focus-hints">
-    <button id="focus-done"><span class="kbd">Space</span> できた</button>
+    <button id="focus-advance"><span class="kbd" id="k-step">Space</span> 一歩すすんだ</button>
+    <button id="focus-done"><span class="kbd" id="k-done">D</span> これで終わり</button>
     <button id="focus-next"><span class="kbd">→</span> つぎ</button>
     <button id="focus-exit"><span class="kbd">Esc</span> もどる</button>
     <button id="focus-capture"><span class="kbd">Alt+N</span> 書き捨てる</button>
+  </div>
+</div>
+
+<!-- 一歩終えた直後。次の一歩がいちばん明確な瞬間に、1行だけ聞く。 -->
+<div class="overlay" id="next-step-overlay" hidden>
+  <div class="capture">
+    <div class="next-step-head">
+      <span class="next-step-did" id="next-step-did"></span>
+      <span class="next-step-label">を、やった。</span>
+    </div>
+    <form id="next-step-form">
+      <input type="text" id="next-step-input" autocomplete="off" spellcheck="false"
+             placeholder="つぎは何に触る？">
+    </form>
+    <div class="capture-hint">
+      <span class="kbd">Enter</span> しまう　<span class="kbd">Esc</span> 空のままにする
+    </div>
   </div>
 </div>
 
@@ -93,7 +111,8 @@
       <dt><span class="kbd">x</span></dt><dd>完了</dd>
       <dt><span class="kbd">f</span></dt><dd>はじめる（フォーカス）</dd>
       <dt><span class="kbd">r</span></dt><dd>迷ったら任せる</dd>
-      <dt><span class="kbd">Space</span></dt><dd>フォーカス中：完了</dd>
+      <dt><span class="kbd">Space</span></dt><dd>フォーカス中：一歩すすんだ／できた</dd>
+      <dt><span class="kbd">D</span></dt><dd>フォーカス中：これで終わり（タスク完了）</dd>
       <dt><span class="kbd">→</span></dt><dd>フォーカス中：つぎのタスクへ</dd>
       <dt><span class="kbd">Esc</span></dt><dd>フォーカス中：枠を残して戻る</dd>
       <dt><span class="kbd">?</span></dt><dd>この一覧</dd>

@@ -985,3 +985,43 @@ body.focus-body { overflow: hidden; }
   font-variant-numeric: tabular-nums;
 }
 .totals-sub { margin-top: 4px; font-size: 12px; color: var(--text-faint); }
+
+/* ---------- 次の一歩 ---------- */
+/* first_step は「最初の一歩」ではなく「いま指している次の一歩」。
+   一歩終えるたびに書き換わる、回り続けるポインタとして扱う。 */
+
+.next-step-head {
+  padding: 16px 18px 2px;
+  font-size: 14px;
+  color: var(--text-dim);
+  line-height: 1.6;
+}
+.next-step-did {
+  color: var(--done);
+  font-weight: 600;
+  word-break: break-word;
+}
+.next-step-label { color: var(--text-faint); }
+
+#next-step-input {
+  width: 100%;
+  padding: 10px 18px 14px;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 19px;
+  color: inherit;
+}
+#next-step-input::placeholder { color: var(--text-faint); }
+
+/* 積み上げた歩数。完了だけを見せていると、
+   大きなタスクは「ずっと終わらないもの」になってしまう。 */
+.chip-step {
+  background: color-mix(in srgb, var(--done) 22%, transparent);
+  color: var(--done);
+}
+
+/* 完了していないタスクの前進も「今日やったこと」に並べる。 */
+.done-step { color: var(--text-faint); }
+.done-arrow { color: var(--accent); }
+.done-of { color: var(--text-faint); font-size: 12px; }
