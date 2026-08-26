@@ -1,0 +1,18 @@
+{
+  "name": "いま、これ",
+  "short_name": "いま、これ",
+  "description": "今日は3つだけ。5分だけ。ADHD特性に振り切ったタスク管理。",
+  "lang": "ja",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#2e3440",
+  "theme_color": "#2e3440",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

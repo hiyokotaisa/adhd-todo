@@ -1,0 +1,570 @@
+/* 描画と操作。
+ *
+ * 状態は一切持たない。真実は Store（localStorage）にあり、
+ * ここは「読んで描く」「入力を Store に渡す」だけを行う。
+ * 画面の更新は render() で #board を作り直す一本道にしてある。
+ */
+
+(function () {
+  "use strict";
+
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) =>
+    String(s).replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
+    );
+
+  // ---------------------------------------------------------------- 表示整形
+
+  function jpDuration(sec) {
+    sec = Math.max(0, Math.floor(sec || 0));
+    if (sec < 60) return sec + "秒";
+    const m = Math.floor(sec / 60);
+    if (m < 60) return m + "分";
+    return Math.floor(m / 60) + "時間" + (m % 60) + "分";
+  }
+
+  const mmss = (t) => {
+    const s = Math.max(0, Math.floor(t));
+    return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  };
+
+  // ---------------------------------------------------------------- 描画
+
+  let selectedId = null;
+
+  const CHECK_SVG =
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+
+  function slotHtml(task, i, session) {
+    if (!task) {
+      return `<button type="button" class="slot is-empty" data-slot="${i}">
+        <span class="slot-num">${i}</span>
+        <span class="check-spacer" aria-hidden="true"></span>
+        <span class="slot-empty-hint">＋ ここに1つ</span>
+      </button>`;
+    }
+    const isActive = session && session.task_id === task.id;
+    const secs = Store.focusSeconds(task);
+    const side = isActive
+      ? '<span class="chip chip-now">いま</span>'
+      : (secs ? `<span class="chip">${esc(jpDuration(secs))}</span>` : "") +
+        `<button class="act act-start" data-start="${task.id}">はじめる</button>`;
+
+    return `<div class="slot ${isActive ? "is-active" : ""}" data-task-id="${task.id}">
+      <span class="slot-num">${i}</span>
+      <button class="check" aria-label="できた" data-done="${task.id}">${CHECK_SVG}</button>
+      <div class="slot-body">
+        <div class="slot-title">${esc(task.title)}</div>
+        <div class="slot-step-row ${task.first_step ? "" : "is-blank"}">
+          <span class="slot-step-arrow" aria-hidden="true">→</span>
+          <input class="slot-step-input" type="text" data-step="${task.id}"
+                 value="${esc(task.first_step || "")}"
+                 placeholder="まず何に触る？" autocomplete="off" spellcheck="false">
+        </div>
+      </div>
+      <div class="slot-side">
+        ${side}
+        <button class="act act-quiet" data-inbox="${task.id}">あとで</button>
+      </div>
+    </div>`;
+  }
+
+  function render() {
+    Store.sweepArchive();
+    const slots = Store.todaySlots();
+    const inbox = Store.inboxTasks();
+    const done = Store.doneToday();
+    const moved = Store.movedSecondsToday();
+    const archived = Store.archivedCount();
+    const session = Store.activeSession();
+    const hasToday = slots.some(Boolean);
+    // 一度も使っていない状態は「片付いた」ではなく「これから」として扱う。
+    const firstRun = !hasToday && !inbox.length && !done.length;
+
+    if (selectedId !== null && !inbox.some((t) => t.id === selectedId)) selectedId = null;
+    if (selectedId === null && inbox.length) selectedId = inbox[0].id;
+
+    const inboxHtml = inbox.length
+      ? inbox
+          .map(
+            (t) => `<div class="item ${t.id === selectedId ? "is-selected" : ""}"
+                 data-task-id="${t.id}" tabindex="-1">
+            <span class="item-rail" aria-hidden="true"></span>
+            <button class="check" aria-label="できた" data-done="${t.id}">${CHECK_SVG}</button>
+            <div class="item-title">${esc(t.title)}</div>
+            <button class="act" data-today="${t.id}">今日やる</button>
+          </div>`
+          )
+          .join("")
+      : `<div class="empty">${
+          firstRun
+            ? "まず、いま気になっていることを1つ。<br>うまく書こうとしなくていい。あとで直せる。"
+            : "頭の中、空っぽ。いいね。"
+        }</div>`;
+
+    const doneHtml =
+      done.length || moved
+        ? `<div class="done-summary">${
+            [
+              done.length ? done.length + "件 かたづけた" : "",
+              moved ? jpDuration(moved) + " 手を動かした" : "",
+            ]
+              .filter(Boolean)
+              .join(" ・ ")
+          }</div>
+          <ul class="done-list">${done
+            .map(
+              (t) =>
+                `<li><span class="done-check">✓</span><span>${esc(t.title)}</span></li>`
+            )
+            .join("")}</ul>`
+        : '<div class="empty">まだこれから。5分だけでも十分。</div>';
+
+    $("#board").innerHTML = `
+      <section class="section">
+        <h2 class="section-title">今日の3つ</h2>
+        <div class="slots">${slots.map((t, i) => slotHtml(t, i + 1, session)).join("")}</div>
+        <div class="actions">
+          <button class="btn btn-primary" id="start-btn" ${hasToday ? "" : "disabled"}>
+            ${session ? "もどる" : "はじめる"} <span class="kbd">f</span>
+          </button>
+          <button class="btn" id="roulette-btn" ${hasToday ? "" : "disabled"}>
+            迷ったら任せる <span class="kbd">r</span>
+          </button>
+        </div>
+        <div id="swap-zone"></div>
+      </section>
+
+      <section class="section">
+        <h2 class="section-title">あとで</h2>
+        <div class="inbox" id="inbox-list">
+          ${inboxHtml}
+          <button type="button" class="item-add" id="add-inbox">
+            <span>＋ 思いついたことを書き捨てる</span>
+            <span class="kbd">Alt+N</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2 class="section-title">今日やったこと</h2>
+        ${doneHtml}
+        ${
+          archived
+            ? `<div class="attic-note">しばらく触っていないもの ${archived}件を、お蔵入りにしました。</div>`
+            : ""
+        }
+      </section>`;
+
+    const d = new Date();
+    $("#today-date").textContent = `${d.getMonth() + 1}/${d.getDate()}`;
+  }
+
+  // ------------------------------------------------------------ 3枠が満杯
+
+  function showSwapPrompt(task, occupants) {
+    $("#swap-zone").innerHTML = `<div class="swap">
+      <div class="swap-q">今日はもう3つ埋まっています。</div>
+      <div class="swap-note">「${esc(task.title)}」を入れるなら、どれと入れ替えますか？</div>
+      <div class="swap-options">
+        ${occupants
+          .map(
+            (o) =>
+              `<button data-swap="${task.id}" data-slot="${o.slot_order}">${
+                o.slot_order
+              }. ${esc(o.title)} と入れ替える</button>`
+          )
+          .join("")}
+        <button class="btn-ghost" data-swap-cancel style="margin-top:4px">やっぱりやめる</button>
+      </div>
+    </div>`;
+  }
+
+  function promote(id, slot) {
+    const r = slot ? Store.swapSlot(id, slot) : Store.promoteToToday(id);
+    if (r && r.slotFull) {
+      // 行き止まりのエラーにせず「どれと入れ替える？」を返す
+      showSwapPrompt(Store.getTask(id), r.occupants);
+      return;
+    }
+    render();
+  }
+
+  function complete(id, originEl) {
+    Store.completeTask(id);
+    IK.celebrate(originEl || null);
+    render();
+  }
+
+  // ------------------------------------------------------------ キャプチャ
+
+  const isFocusView = () => !$("#focus-view").hidden;
+  let captureSlot = null;
+
+  function openCapture(slot) {
+    const o = $("#capture-overlay");
+    if (!o.hidden) return;
+    captureSlot = slot || null;
+    const input = $("#capture-input");
+    // どこに入るのかを、書き始める前に一言で伝える
+    input.placeholder = slot ? "今日やること" : "いま思いついたこと";
+    o.hidden = false;
+    input.value = "";
+    input.focus();
+  }
+
+  function closeCapture() {
+    $("#capture-overlay").hidden = true;
+    $("#capture-input").blur();
+  }
+
+  $("#capture-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const title = $("#capture-input").value;
+    const inFocus = isFocusView();
+    const t = Store.capture(title, captureSlot);
+    closeCapture();
+    if (!t) return;
+    // 集中中の書き捨ては「脱線」として記録し、画面は再描画しない。
+    // タイマーを止めないことが最優先。
+    if (inFocus) {
+      Store.noteDistraction();
+      toast("あとで、に入れた");
+      return;
+    }
+    render();
+    toast("あとで、に入れた");
+  });
+
+  // ---------------------------------------------------------------- トースト
+
+  let toastTimer = null;
+  function toast(msg, ms) {
+    const el = $("#toast");
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (el.hidden = true), ms || 1800);
+  }
+
+  // ------------------------------------------------------------ フォーカス
+
+  let timerId = null;
+  let chimed = false;
+
+  function enterFocus(taskId, seconds) {
+    const s = Store.startFocus(taskId, seconds);
+    if (!s) return;
+    chimed = s.planned_seconds === null;
+    $("#focus-view").hidden = false;
+    document.body.classList.add("focus-body");
+    paintFocus();
+    clearInterval(timerId);
+    timerId = setInterval(tick, 250);
+    tick();
+  }
+
+  function paintFocus() {
+    const s = Store.activeSession();
+    if (!s) return;
+    const t = Store.getTask(s.task_id);
+    const step = $("#focus-step");
+    const title = $("#focus-title");
+    // first_step があればそれを主役にする。無ければタイトルが主役。
+    if (t.first_step) {
+      step.textContent = t.first_step;
+      step.hidden = false;
+      title.textContent = t.title;
+      title.classList.remove("is-lead");
+    } else {
+      step.hidden = true;
+      title.textContent = t.title;
+      title.classList.add("is-lead");
+    }
+    $("#still-note").textContent =
+      Math.round((s.planned_seconds || Store.DEFAULT_FOCUS_SECONDS) / 60) +
+      "分やった。それで十分えらい。";
+  }
+
+  function tick() {
+    const s = Store.activeSession();
+    if (!s) return exitFocus(false);
+    const el = Store.elapsed(s);
+    let label;
+    if (s.planned_seconds === null) {
+      label = mmss(el); // 延長後はカウントアップ。もう急かさない
+      $("#focus-timer").classList.add("is-overtime");
+    } else {
+      const remain = s.planned_seconds - el;
+      label = mmss(Math.max(0, remain));
+      if (remain <= 0 && !chimed) {
+        chimed = true;
+        IK.playChime();
+        $("#still-going").hidden = false;
+      }
+    }
+    $("#focus-timer").textContent = label;
+    // 他タブに脱線しても、タブ一覧を見た瞬間に引き戻されるように
+    document.title = label + " · " + Store.getTask(s.task_id).title;
+  }
+
+  function exitFocus(stop) {
+    if (stop) Store.stopFocus("paused");
+    clearInterval(timerId);
+    timerId = null;
+    $("#focus-view").hidden = true;
+    $("#still-going").hidden = true;
+    $("#focus-timer").classList.remove("is-overtime");
+    document.body.classList.remove("focus-body");
+    document.title = "いま、これ — ADHDのためのタスク管理";
+    render();
+  }
+
+  function focusComplete() {
+    const s = Store.activeSession();
+    if (!s) return;
+    Store.completeTask(s.task_id);
+    IK.celebrate($("#focus-timer"));
+    // 演出を見せてから戻る。ここを詰めると達成感が消える。
+    clearInterval(timerId);
+    setTimeout(() => exitFocus(false), 750);
+  }
+
+  function focusNext() {
+    const s = Store.activeSession();
+    const n = Store.nextTodayTask(s ? s.task_id : null);
+    if (!n) return exitFocus(true);
+    Store.startFocus(n.id);
+    chimed = false;
+    $("#still-going").hidden = true;
+    $("#focus-timer").classList.remove("is-overtime");
+    paintFocus();
+    tick();
+  }
+
+  function extend() {
+    Store.extendFocus();
+    $("#still-going").hidden = true;
+    $("#focus-timer").classList.add("is-overtime");
+    tick();
+  }
+
+  $("#focus-done").addEventListener("click", focusComplete);
+  $("#focus-next").addEventListener("click", focusNext);
+  $("#focus-exit").addEventListener("click", () => exitFocus(true));
+  $("#focus-capture").addEventListener("click", () => openCapture());
+  $("#still-yes").addEventListener("click", extend);
+  $("#still-no").addEventListener("click", () => exitFocus(true));
+
+  // ------------------------------------------------------------ ルーレット
+
+  function doRoulette() {
+    const t = Store.roulette();
+    if (!t) return;
+    toast("これ、いこう →  " + t.title, 1200);
+    const go = () => enterFocus(t.id);
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? go()
+      : setTimeout(go, 900);
+  }
+
+  // ------------------------------------------------------------ クリック
+
+  document.addEventListener("click", (e) => {
+    const el = e.target;
+    if (!el.closest) return;
+    if (el.id === "capture-overlay") return closeCapture();
+    if (el.id === "help-overlay") return ($("#help-overlay").hidden = true);
+
+    const hit = (attr) => {
+      const b = el.closest("[data-" + attr + "]");
+      return b ? b.getAttribute("data-" + attr) : null;
+    };
+
+    const done = hit("done");
+    if (done) return complete(Number(done), el.closest("[data-done]"));
+    const today = hit("today");
+    if (today) return promote(Number(today));
+    const inbox = hit("inbox");
+    if (inbox) return (Store.demoteToInbox(Number(inbox)), render());
+    const start = hit("start");
+    if (start) return enterFocus(Number(start));
+    const swap = hit("swap");
+    if (swap) return promote(Number(swap), Number(hit("slot")));
+    if (el.closest("[data-swap-cancel]")) return ($("#swap-zone").innerHTML = "");
+
+    // 空き枠をクリック → その枠に直接書き込む
+    const empty = el.closest(".slot.is-empty");
+    if (empty) return openCapture(Number(empty.dataset.slot));
+    if (el.closest("#add-inbox")) return openCapture();
+    if (el.closest("#roulette-btn")) return doRoulette();
+    if (el.closest("#start-btn")) {
+      const s = Store.activeSession();
+      const t = s ? Store.getTask(s.task_id) : Store.nextTodayTask(null);
+      if (t) enterFocus(t.id);
+      return;
+    }
+    if (el.closest("#show-help")) return ($("#help-overlay").hidden = false);
+    if (el.closest("#toggle-sound"))
+      return toast(IK.toggleSound() ? "完了音 オン" : "完了音 オフ");
+    if (el.closest("#reset-all")) {
+      if (confirm("このブラウザに保存されている内容を全部消します。よろしいですか？")) {
+        Store.reset();
+        render();
+        toast("消しました");
+      }
+      return;
+    }
+
+    const item = el.closest("#inbox-list .item[data-task-id]");
+    if (item) {
+      selectedId = Number(item.dataset.taskId);
+      render();
+    }
+  });
+
+  // 「まず何に触る？」の保存
+  document.addEventListener("change", (e) => {
+    const id = e.target.getAttribute && e.target.getAttribute("data-step");
+    if (id) {
+      Store.updateTask(Number(id), { first_step: e.target.value });
+      render();
+    }
+  });
+
+  // ---------------------------------------------------------------- キー
+
+  const typing = () => {
+    const el = document.activeElement;
+    return (
+      el &&
+      (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)
+    );
+  };
+
+  function moveSelection(delta) {
+    const list = Store.inboxTasks();
+    if (!list.length) return;
+    const ids = list.map((t) => t.id);
+    let i = ids.indexOf(selectedId);
+    i = i === -1 ? (delta > 0 ? 0 : ids.length - 1) : i + delta;
+    selectedId = ids[Math.max(0, Math.min(ids.length - 1, i))];
+    render();
+  }
+
+  document.addEventListener("keydown", (e) => {
+    const captureOpen = !$("#capture-overlay").hidden;
+    const helpOpen = !$("#help-overlay").hidden;
+
+    // Alt+N はどんな状況でも通す。これが本アプリの生命線。
+    // Ctrl+Space は日本語IMEのON/OFFと衝突するので使わない。
+    if (e.altKey && (e.key === "n" || e.key === "N")) {
+      e.preventDefault();
+      return openCapture();
+    }
+
+    if (e.key === "Escape") {
+      if (captureOpen) return (e.preventDefault(), closeCapture());
+      if (helpOpen) return (e.preventDefault(), ($("#help-overlay").hidden = true));
+    }
+    if (captureOpen || helpOpen) return;
+
+    // 「まず何に触る？」は Enter で確定して抜ける
+    if (e.key === "Enter" && !e.isComposing) {
+      const el = document.activeElement;
+      if (el && el.classList && el.classList.contains("slot-step-input")) {
+        e.preventDefault();
+        return el.blur();
+      }
+    }
+    if (e.isComposing || e.keyCode === 229) return;
+    if (typing() || e.ctrlKey || e.metaKey || e.altKey) return;
+
+    if (isFocusView()) {
+      // 「まだいける？」が出ている間は Enter が既定＝続ける。
+      // 止まる方をわざわざ選ばせない。
+      if (!$("#still-going").hidden && e.key === "Enter") return (e.preventDefault(), extend());
+      if (e.key === " ") return (e.preventDefault(), focusComplete());
+      if (e.key === "ArrowRight") return (e.preventDefault(), focusNext());
+      if (e.key === "Escape") return (e.preventDefault(), exitFocus(true));
+      return;
+    }
+
+    switch (e.key) {
+      case "?": e.preventDefault(); $("#help-overlay").hidden = false; break;
+      case "n": e.preventDefault(); openCapture(); break;
+      case "j": e.preventDefault(); moveSelection(1); break;
+      case "k": e.preventDefault(); moveSelection(-1); break;
+      case "1": case "2": case "3":
+        e.preventDefault();
+        if (selectedId !== null) promote(selectedId, Number(e.key));
+        break;
+      case "t": e.preventDefault(); if (selectedId !== null) promote(selectedId); break;
+      case "x":
+        e.preventDefault();
+        if (selectedId !== null) {
+          const el = document.querySelector(
+            '#inbox-list .item[data-task-id="' + selectedId + '"] .check'
+          );
+          complete(selectedId, el);
+        }
+        break;
+      case "f": {
+        e.preventDefault();
+        const s = Store.activeSession();
+        const t = s ? Store.getTask(s.task_id) : Store.nextTodayTask(null);
+        if (t) enterFocus(t.id);
+        break;
+      }
+      case "r": e.preventDefault(); doRoulette(); break;
+    }
+  });
+
+  // スリープ復帰やタブ復帰で表示を合わせ直す
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && isFocusView()) tick();
+  });
+
+  /* 別タブでの変更を取り込む。集中中は画面を作り直さず、
+     タイマーだけ合わせる（描画し直すと集中が途切れる）。 */
+  Store.onExternalChange(() => {
+    if (isFocusView()) {
+      if (!Store.activeSession()) exitFocus(false);
+      else (paintFocus(), tick());
+    } else {
+      render();
+    }
+  });
+
+  // ------------------------------------------------------------ Service Worker
+
+  /* オフラインでも一瞬で開くようにする。書き捨てを待たせないため。
+     GitHub Pages はサブパスに置かれるので、登録も相対パスで行う。 */
+  if ("serviceWorker" in navigator && location.protocol !== "file:") {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").then((reg) => {
+        reg.addEventListener("updatefound", () => {
+          const sw = reg.installing;
+          if (!sw) return;
+          sw.addEventListener("statechange", () => {
+            // 既に動いている版があるところに新しい版が入った＝更新
+            if (sw.state === "installed" && navigator.serviceWorker.controller) {
+              toast("新しい版があります。開き直すと切り替わります。", 6000);
+            }
+          });
+        });
+      }).catch(() => {
+        /* 登録に失敗しても本体は動く。オフラインで開けないだけ。 */
+      });
+    });
+
+    // インストール可能なら、その場で案内する（うるさくしない）
+    window.addEventListener("beforeinstallprompt", () => {
+      const el = $("#install-note");
+      if (el) el.hidden = false;
+    });
+  }
+
+  render();
+})();

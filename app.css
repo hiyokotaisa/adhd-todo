@@ -1,0 +1,742 @@
+/* ==========================================================================
+   「いま、これ」デザインシステム — Nord ベース
+
+   原則:
+   - 色は2つだけ。--accent は「いま」にのみ、--done は完了にのみ使う。
+   - 赤(nord11)は使わない。期限切れ・遅延・警告の表現を作らない。
+   - モーションは120ms以内。例外は完了演出のみ。
+   - 数字は tabular-nums。タイマーが揺れると視線が奪われる。
+
+   Nord は16色のシンタックスハイライト用パレットで、UIに必要な
+   「本文 / 補助 / 極小」の3段階を持たない。足りない段は隣接する
+   Nord 色を混ぜて作り、出典をコメントに残している。
+
+   Nord はダーク前提の配色なので、明るいテーマでは Frost / Aurora を
+   そのまま使うと 1.7〜3.5:1 しか出ず読めない（nord8 on nord6 = 1.74:1）。
+   色相と彩度を保ったまま明度だけ落として使う。
+
+   全ての文字色は、背景とカード面の両方に対して 4.5:1 以上を確保している。
+   ADHDのUIでは読み飛ばされる小さな文字こそ効きどころなので、
+   「控えめ」と「読めない」の境界は守る。
+   ========================================================================== */
+
+:root {
+  /* Polar Night */
+  --bg: #2e3440;          /* nord0 */
+  --surface: #3b4252;     /* nord1 */
+  --surface-2: #434c5e;   /* nord2 */
+  --line: #4c566a;        /* nord3 */
+
+  /* Snow Storm と、そこから nord3 へ寄せた中間段 */
+  --text: #d8dee9;        /* nord4          面上 7.45:1 */
+  --text-dim: #c2c8d5;    /* nord4→nord3    面上 6.00:1 */
+  --text-faint: #aab2bf;  /* nord4→nord3    面上 4.71:1 */
+
+  --accent: #88c0d0;      /* nord8  いま     面上 5.03:1 */
+  --on-accent: #2e3440;   /* nord0  アクセント面に載せる文字 6.24:1 */
+  --done: #a3be8c;        /* nord14 完了     面上 4.94:1 */
+
+  --radius: 14px;
+  --dur: 120ms;
+
+  /* 行の左レール。Today と「あとで」で同じ列にそろえるための寸法。
+     直書きすると必ずずれるので、ここ以外に数値を置かない。 */
+  --pad-x: 17px;    /* カード内寸（枠線1px + padding16px）と同値 */
+  --rail: 20px;     /* 枠番号チップの幅 */
+  --gutter: 14px;   /* 列間 */
+  --check: 22px;    /* 完了チェックの直径 */
+  --font: system-ui, -apple-system, "Hiragino Kaku Gothic ProN", "Noto Sans JP",
+    "BIZ UDPGothic", "Yu Gothic UI", sans-serif;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #eceff4;        /* nord6 */
+    --surface: #e5e9f0;   /* nord5 */
+    --surface-2: #d8dee9; /* nord4 */
+    /* nord4 をそのまま罫線にすると --surface-2 と同色になり、
+       選択行やアクティブ枠の上で境界が消える。少しだけ nord3 へ寄せる。 */
+    --line: #bcc3d0;      /* nord4→nord3 20%  bg比 1.54 */
+
+    --text: #2e3440;      /* nord0          面上 10.26:1 */
+    --text-dim: #4c566a;  /* nord3          面上  6.06:1 */
+    --text-faint: #5d6779;/* nord3→nord4    面上  4.68:1 */
+
+    /* Frost / Aurora は明度だけ落とす。色相を保つので Nord のままに見える。 */
+    --accent: #48678c;    /* nord10 を暗く   面上  4.80:1 */
+    --on-accent: #eceff4; /* nord6                 5.07:1 */
+    --done: #536c3d;      /* nord14 を暗く   面上  4.82:1 */
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+body { min-height: 100vh; }
+
+button, input { font-family: inherit; font-size: inherit; color: inherit; }
+button { cursor: pointer; border: none; background: none; }
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* ---------- レイアウト ---------- */
+
+.wrap {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 40px 20px 120px;
+}
+
+.topbar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 40px;
+}
+.brand {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+  margin: 0;
+}
+.today-date { font-size: 13px; color: var(--text-faint); }
+
+.section { margin-bottom: 40px; }
+/* 見出しは領域の境界を作るのが仕事。薄すぎると2つのリストが地続きに見える。 */
+.section-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--text-dim);
+  margin: 0 0 12px;
+}
+
+/* ---------- 今日の3枠 ---------- */
+/* この画面の主役。「今日やること」と「あとで」が一目で別物に見えるよう、
+   Today は面のあるカード、あとでは罫線だけのリストにして構造から変えている。 */
+
+.slots {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.slot {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--gutter);
+  padding: 15px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  transition: border-color var(--dur), background var(--dur);
+}
+
+/* 「いま、これ」は一目で分からなければ意味がない。
+   左のアクセントバーは box-shadow で描く（枠線と違いレイアウトがずれない）。 */
+.slot.is-active {
+  border-color: var(--accent);
+  background: var(--surface-2);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.slot-body { flex: 1 1 auto; min-width: 0; }
+
+/* 枠番号は 1/2/3 キーと対応する。数字だと本文に紛れるのでチップにする。 */
+.slot-num {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  min-width: var(--rail);
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-faint);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+.slot.is-active .slot-num { background: var(--accent); color: var(--on-accent); }
+
+.slot-title {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.slot-step-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 3px;
+}
+.slot-step-arrow {
+  flex: 0 0 auto;
+  color: var(--accent);
+  font-size: 13px;
+}
+/* 未入力のときは矢印まで含めて引っ込める。3枠ぶんの空プレースホルダが
+   常に主張すると、肝心のタスク名が沈む。 */
+.slot-step-row.is-blank .slot-step-arrow { color: var(--text-faint); }
+
+/* 見た目はただのテキスト。クリックした瞬間だけ入力欄になる。
+   「編集ボタンを押す」という一手間を挟まないための作り。 */
+.slot-step-input {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 1px 0;
+  border: none;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  color: var(--accent);
+  font-size: 13.5px;
+  outline: none;
+  transition: border-color var(--dur);
+}
+.slot-step-input::placeholder { color: var(--text-faint); }
+.slot-step-input:focus,
+.slot-step-input:hover:not(:focus) { border-bottom-color: var(--line); }
+
+.slot-side {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 1px;
+}
+
+/* 空き枠 */
+.slot.is-empty {
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  background: transparent;
+  border-style: dashed;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+.slot.is-empty:hover {
+  border-color: var(--accent);
+  color: var(--text-dim);
+}
+.slot.is-empty:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.slot-empty-hint { font-size: 14px; }
+/* 埋まった枠のチェック丸と同じ幅を空けて、文字の開始位置を揃える。 */
+.check-spacer {
+  flex: 0 0 auto;
+  width: var(--check);
+}
+
+/* ---------- 完了チェック / 行内アクション ---------- */
+/* hover するまで何も見えない作りだと、初見で操作を発見できない。
+   最も使う「できた」は常に出しておく。 */
+
+.check {
+  flex: 0 0 auto;
+  width: var(--check);
+  height: var(--check);
+  margin-top: 1px;
+  background: transparent;
+  /* 罫線色ではなく文字色系で描く。--line は面の色と近く、
+     選択行やアクティブ枠の上に載せると輪郭が消えるため。 */
+  border: 1.5px solid var(--text-faint);
+  opacity: 0.7;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: transparent;
+  transition: border-color var(--dur), color var(--dur), background var(--dur);
+}
+.check svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.check:hover {
+  border-color: var(--done);
+  color: var(--done);
+  opacity: 1;
+}
+.check:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.act {
+  padding: 5px 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-faint);
+  white-space: nowrap;
+  transition: background var(--dur), color var(--dur);
+}
+.act:hover { background: var(--surface-2); color: var(--text); }
+.act:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.act-start { color: var(--accent); }
+
+/* 降格は滅多に使わないので、hover で現れる程度に留める。 */
+.act-quiet { opacity: 0; }
+.slot:hover .act-quiet,
+.slot:focus-within .act-quiet { opacity: 1; }
+
+.chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.chip-now {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+/* ---------- ボタン ---------- */
+
+.actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 20px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  transition: background var(--dur), border-color var(--dur), transform var(--dur);
+}
+.btn:hover { border-color: var(--text-faint); }
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.btn-primary:hover { filter: brightness(1.08); }
+
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-dim);
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.btn-ghost:hover { background: var(--surface-2); color: var(--text); }
+
+.kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  /* 面の上でも Frost のボタン上でも成立するよう、地色ではなく
+     現在の文字色を薄く敷く。 */
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: inherit;
+  opacity: 0.75;
+}
+
+/* ---------- あとで（Inbox） ---------- */
+/* 件数バッジを出さない。未処理の数を突きつけないのが方針。
+   Today がカードなのに対し、こちらは罫線だけの素朴なリストにして、
+   「まだ引き受けていないもの」であることを構造で示す。 */
+
+.inbox {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--gutter);
+  padding: 11px var(--pad-x);
+  border-bottom: 1px solid var(--line);
+  transition: background var(--dur);
+}
+.item:hover { background: var(--surface); }
+
+/* キーボード選択は「いま実行中」とは別物なので、
+   アクセントバーではなく面の塗りで示して意味を混ぜない。 */
+.item.is-selected { background: var(--surface-2); }
+
+/* Today の枠番号ぶんの起点。これが無いとチェック丸と本文の列が折れる。
+   結果として「あとで」は少し字下げされ、まだ引き受けていないものに見える。 */
+.item-rail {
+  flex: 0 0 auto;
+  width: var(--rail);
+}
+
+.item-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.item .act { opacity: 0.55; }
+.item:hover .act,
+.item.is-selected .act,
+.item:focus-within .act { opacity: 1; }
+
+.empty {
+  /* 本文の列にそろえる */
+  padding: 20px var(--pad-x) 20px
+    calc(var(--pad-x) + var(--rail) + var(--gutter) + var(--check) + var(--gutter));
+  border-bottom: 1px solid var(--line);
+  color: var(--text-faint);
+  font-size: 14.5px;
+  line-height: 1.9;
+}
+
+/* 常設の追加口。タスク行と混ざらないよう、チェック丸を持たせず字下げも変える。 */
+.item-add {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gutter);
+  width: 100%;
+  /* 「＋」をチェック丸の列に置くと、行を1つ足す操作だと直感的に分かる */
+  padding: 12px var(--pad-x) 12px
+    calc(var(--pad-x) + var(--rail) + var(--gutter));
+  text-align: left;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition: background var(--dur), color var(--dur);
+}
+.item-add:hover { background: var(--surface); color: var(--text-dim); }
+.item-add:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* ---------- 今日やったこと ---------- */
+
+.done-summary { font-size: 14px; color: var(--text-dim); }
+.done-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.done-list li {
+  display: flex;
+  gap: 10px;
+  padding: 5px 12px;
+  font-size: 14px;
+  color: var(--text-dim);
+}
+.done-check { color: var(--done); }
+.attic-note {
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+/* ---------- クイックキャプチャ ---------- */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(46, 52, 64, 0.72); /* nord0 */
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 18vh;
+  z-index: 100;
+}
+.overlay[hidden] { display: none; }
+
+.capture {
+  width: min(560px, calc(100vw - 40px));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 24px 60px rgba(46, 52, 64, 0.55); /* nord0 */
+  padding: 8px;
+  animation: pop var(--dur) ease-out;
+}
+@keyframes pop {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+.capture input {
+  width: 100%;
+  padding: 16px 18px;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 20px;
+}
+.capture input::placeholder { color: var(--text-faint); }
+.capture-hint {
+  padding: 4px 18px 12px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+/* ---------- フォーカスモード ---------- */
+
+body.focus-body { overflow: hidden; }
+
+/* フォーカスモードは最前面の層として重ねる。
+   ダッシュボードと同じページに重ねるので、遷移が一切起きない。 */
+.focus-view {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: var(--bg);
+  overflow: auto;
+}
+.focus-view[hidden] { display: none; }
+
+.focus {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 24px 96px;
+  text-align: center;
+}
+
+/* first_step をタイトルより大きく出す。
+   着手を決めるのは「何をするか」ではなく「まず何に触るか」なので。 */
+.focus-step {
+  font-size: clamp(2.2rem, 7vw, 5rem);
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--accent);
+  max-width: 18ch;
+  word-break: break-word;
+  margin: 0;
+}
+.focus-title {
+  font-size: clamp(1rem, 2.2vw, 1.5rem);
+  font-weight: 500;
+  color: var(--text-dim);
+  max-width: 30ch;
+  margin: 0;
+}
+.focus-title.is-lead {
+  font-size: clamp(2.2rem, 7vw, 5rem);
+  font-weight: 700;
+  color: var(--text);
+  max-width: 18ch;
+  line-height: 1.15;
+}
+
+/* タイマーは意図的に小さい。時間不安を煽らないため。 */
+.focus-timer {
+  margin-top: 40px;
+  font-size: 2rem;
+  font-weight: 500;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  transition: color var(--dur);
+}
+.focus-timer.is-overtime { color: var(--text-dim); }
+
+.focus-hints {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 26px;
+  display: flex;
+  justify-content: center;
+  gap: 22px;
+  font-size: 12px;
+  color: var(--text-faint);
+  flex-wrap: wrap;
+  padding: 0 16px;
+}
+.focus-hints button { color: inherit; font-size: inherit; }
+.focus-hints button:hover { color: var(--text); }
+
+/* 「まだいける？」 */
+.still {
+  margin-top: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  animation: pop var(--dur) ease-out;
+}
+.still[hidden] { display: none; }
+.still-q { font-size: 20px; font-weight: 600; }
+.still-note { font-size: 13px; color: var(--text-faint); }
+
+/* ---------- 入れ替えプロンプト ---------- */
+
+.swap {
+  margin-top: 14px;
+  padding: 16px 18px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+}
+.swap-q { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+.swap-note { font-size: 12px; color: var(--text-faint); margin-bottom: 10px; }
+.swap-options { display: flex; flex-direction: column; gap: 4px; }
+.swap-options button {
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  transition: background var(--dur);
+}
+.swap-options button:hover { background: var(--surface-2); }
+
+/* ---------- トースト ---------- */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 72px;
+  transform: translateX(-50%);
+  padding: 10px 20px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 14px;
+  z-index: 200;
+  animation: pop var(--dur) ease-out;
+  pointer-events: none;
+}
+.toast[hidden] { display: none; }
+
+/* ---------- 完了演出 ---------- */
+
+.particle {
+  position: fixed;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 300;
+  will-change: transform, opacity;
+}
+
+/* ---------- キー一覧 ---------- */
+
+.help { max-width: 420px; }
+.help h2 { font-size: 16px; margin: 0 0 14px; }
+.help dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+  margin: 0;
+  font-size: 14px;
+}
+.help dt { color: var(--text-dim); }
+.help dd { margin: 0; }
+
+/* ---------- フッター（静的版） ---------- */
+
+.site-foot {
+  margin-top: 56px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  color: var(--text-faint);
+  font-size: 12.5px;
+}
+.foot-note { margin: 0 0 8px; line-height: 1.7; }
+.foot-links { display: flex; gap: 10px; align-items: center; margin: 0; }
+.foot-link {
+  color: var(--text-faint);
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 2px 0;
+}
+.foot-link:hover { color: var(--text-dim); }
+
+/* ---------- タッチ端末 ---------- */
+/* hover が存在しない端末では、hover で現れる操作に一生たどり着けない。
+   ADHD向けに「操作が見えていること」を優先しているので、全部出す。 */
+
+@media (hover: none) {
+  .act-quiet,
+  .item .act { opacity: 1; }
+  .check { opacity: 0.85; }
+}
+
+/* ---------- 狭い画面 ---------- */
+
+@media (max-width: 520px) {
+  .wrap { padding: 28px 14px 100px; }
+
+  /* 横に並べると本文が数文字まで潰れるので、操作だけ下の行へ送る。
+     左の余白は本文の列に合わせ、列が折れないようにする。 */
+  .slot { flex-wrap: wrap; }
+  .slot-side {
+    width: 100%;
+    justify-content: flex-end;
+    margin-top: 8px;
+  }
+
+  .slot-title { font-size: 16px; }
+  .item-title { font-size: 14.5px; }
+
+  /* 「あとで」は字下げを詰めて、狭い画面で本文の幅を確保する。
+     空状態は説明文なので、列そろえより読みやすさを優先して字下げを外す。 */
+  .item-rail { width: 0; }
+  .empty { padding-left: var(--pad-x); }
+  .item-add { padding-left: var(--pad-x); }
+
+  .focus-hints { gap: 14px; font-size: 11.5px; }
+}

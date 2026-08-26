@@ -1,0 +1,365 @@
+/* データ層。状態遷移はすべてここに集約し、app.js は描画に専念する。
+ *
+ * 保存先は localStorage だけ。サーバを持たないので、
+ * 公開URLで誰が使ってもデータが混ざらないし、外に漏れない。
+ *
+ * ここが tests/store.test.mjs の対象。守る不変条件は3つ。
+ *   - 今日の枠は3つを超えない (Rule of 3)
+ *   - 実行中のフォーカスセッションは同時に1つ (WIP=1)
+ *   - 「今日」の境界は午前4時
+ */
+
+window.Store = (function () {
+  "use strict";
+
+  const KEY = "imakore.v1";
+  const SLOT_COUNT = 3;
+  const ROLLOVER_HOUR = 4; // 深夜作業中に「今日」が切り替わらないように
+  const ARCHIVE_DAYS = 7;
+  const DEFAULT_FOCUS_SECONDS = 5 * 60; // 25分ではなく5分。着手の要求量を最小に
+
+  const empty = () => ({ v: 1, nextId: 1, tasks: [], sessions: [] });
+
+  let db = null;
+
+  function load() {
+    if (db) return db;
+    try {
+      const raw = localStorage.getItem(KEY);
+      db = raw ? JSON.parse(raw) : empty();
+      if (!db.tasks || !db.sessions) db = empty();
+    } catch (e) {
+      db = empty();
+    }
+    return db;
+  }
+
+  function save() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(db));
+    } catch (e) {
+      /* 容量超過など。書けなくても画面は動かし続ける。 */
+    }
+  }
+
+  /* 2つのタブで開いたときに互いの変更を上書きし合わないようにする。
+     「思いつきを別タブで書き捨てる」は普通に起きる使い方なので必須。
+
+     経路は2つ用意する。storage イベントだけに頼ると、
+     ブラウザや環境によって届かないことがあるため。
+       1. storage イベント … 2枚を並べて表示している場合に即反映
+       2. タブの再表示     … 切り替えて使う場合。こちらが主経路 */
+  const listeners = [];
+
+  function refresh() {
+    const before = db && JSON.stringify(db);
+    db = null;
+    load();
+    if (before === JSON.stringify(db)) return; // 中身が同じなら何もしない
+    listeners.forEach(function (fn) {
+      fn();
+    });
+  }
+
+  window.addEventListener("storage", function (e) {
+    // key が null なのは localStorage.clear() のとき
+    if (e.key === KEY || e.key === null) refresh();
+  });
+
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) refresh();
+  });
+
+  window.addEventListener("pageshow", refresh);
+
+  function onExternalChange(fn) {
+    listeners.push(fn);
+  }
+
+  const now = () => new Date();
+  const iso = (d) => (d ? d.toISOString() : null);
+  const parse = (s) => (s ? new Date(s) : null);
+
+  /* 「今日」の定義はここ1箇所。ROLLOVER_HOUR を引いた日付を返す。 */
+  function dayKey(d) {
+    d = d || now();
+    const x = new Date(d.getTime() - ROLLOVER_HOUR * 3600 * 1000);
+    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(
+      x.getDate()
+    ).padStart(2, "0")}`;
+  }
+
+  function dayStartedAt(key) {
+    const [y, m, d] = (key || dayKey()).split("-").map(Number);
+    return new Date(y, m - 1, d, ROLLOVER_HOUR, 0, 0, 0);
+  }
+
+  // ------------------------------------------------------------------ 取得
+
+  const byStatus = (s) => load().tasks.filter((t) => t.status === s);
+
+  function todayTasks() {
+    return byStatus("today").sort((a, b) => a.slot_order - b.slot_order);
+  }
+
+  function todaySlots() {
+    const slots = new Array(SLOT_COUNT).fill(null);
+    todayTasks().forEach((t) => {
+      if (t.slot_order >= 1 && t.slot_order <= SLOT_COUNT) slots[t.slot_order - 1] = t;
+    });
+    return slots;
+  }
+
+  function inboxTasks() {
+    return byStatus("inbox").sort((a, b) => parse(b.created_at) - parse(a.created_at));
+  }
+
+  const getTask = (id) => load().tasks.find((t) => t.id === Number(id)) || null;
+
+  function activeSession() {
+    return load().sessions.find((s) => !s.ended_at) || null;
+  }
+
+  function freeSlots() {
+    return todaySlots()
+      .map((t, i) => (t === null ? i + 1 : null))
+      .filter((n) => n !== null);
+  }
+
+  function focusSeconds(task) {
+    return load()
+      .sessions.filter((s) => s.task_id === task.id)
+      .reduce((sum, s) => sum + elapsed(s), 0);
+  }
+
+  function elapsed(session) {
+    const end = session.ended_at ? parse(session.ended_at) : now();
+    return Math.max(0, Math.floor((end - parse(session.started_at)) / 1000));
+  }
+
+  // ------------------------------------------------- キャプチャ / 振り分け
+
+  /* バリデーションは空文字チェックのみ。ここに検証を増やすと
+     「書き捨て」の摩擦がゼロでなくなり、機能が死ぬ。 */
+  function capture(title, slot) {
+    title = (title || "").trim();
+    if (!title) return null;
+    const d = load();
+    const t = {
+      id: d.nextId++,
+      title: title.slice(0, 255),
+      first_step: null,
+      size: "m",
+      status: "inbox",
+      slot_order: null,
+      today_key: null,
+      created_at: iso(now()),
+      touched_at: iso(now()),
+      completed_at: null,
+      distraction_count: 0,
+    };
+    d.tasks.push(t);
+    save();
+    /* 空き枠から書いた場合は、そのまま今日の枠へ。
+       「書く → 一覧から昇格」の2手を踏ませない。 */
+    if (slot) placeInSlot(t, Number(slot));
+    return t;
+  }
+
+  /* 空きが無ければ occupants を返す。呼び出し側で
+     「どれと入れ替える？」に変換する。行き止まりのエラーにしない。 */
+  function promoteToToday(id) {
+    const t = getTask(id);
+    if (!t) return null;
+    if (t.status === "today") return t;
+    const free = freeSlots();
+    if (!free.length) return { slotFull: true, occupants: todayTasks() };
+    return placeInSlot(t, free[0]);
+  }
+
+  const swapSlot = (id, slot) => {
+    const t = getTask(id);
+    return t ? placeInSlot(t, Number(slot)) : null;
+  };
+
+  function placeInSlot(task, slot) {
+    if (slot < 1 || slot > SLOT_COUNT) return task;
+    todayTasks()
+      .filter((t) => t.slot_order === slot && t.id !== task.id)
+      .forEach((occ) => {
+        occ.status = "inbox";
+        occ.slot_order = null;
+        occ.today_key = null;
+        occ.touched_at = iso(now());
+      });
+    task.status = "today";
+    task.slot_order = slot;
+    task.today_key = dayKey();
+    task.touched_at = iso(now());
+    save();
+    return task;
+  }
+
+  function demoteToInbox(id) {
+    const t = getTask(id);
+    if (!t) return null;
+    const s = activeSession();
+    if (s && s.task_id === t.id) stopFocus("dropped");
+    t.status = "inbox";
+    t.slot_order = null;
+    t.today_key = null;
+    t.touched_at = iso(now());
+    save();
+    return t;
+  }
+
+  function updateTask(id, fields) {
+    const t = getTask(id);
+    if (!t) return null;
+    if (fields.title !== undefined && fields.title.trim())
+      t.title = fields.title.trim().slice(0, 255);
+    if (fields.first_step !== undefined)
+      t.first_step = (fields.first_step || "").trim().slice(0, 255) || null;
+    t.touched_at = iso(now());
+    save();
+    return t;
+  }
+
+  /* 決断麻痺を回避するため、今日の枠から1つ勝手に選ぶ。 */
+  function roulette() {
+    const c = todayTasks();
+    return c.length ? c[Math.floor(Math.random() * c.length)] : null;
+  }
+
+  // ---------------------------------------------------- フォーカス (WIP=1)
+
+  function startFocus(id, seconds) {
+    const t = getTask(id);
+    if (!t) return null;
+    const d = load();
+    const existing = activeSession();
+    if (existing) {
+      if (existing.task_id === t.id) {
+        // 連打では新セッションを作らない。時間の明示指定だけ反映する。
+        if (seconds != null && existing.planned_seconds !== seconds) {
+          existing.planned_seconds = seconds;
+          save();
+        }
+        return existing;
+      }
+      close(existing, "switched");
+    }
+    if (t.status !== "today") promoteToToday(t.id);
+    const s = {
+      id: d.nextId++,
+      task_id: t.id,
+      started_at: iso(now()),
+      ended_at: null,
+      planned_seconds: seconds == null ? DEFAULT_FOCUS_SECONDS : seconds,
+      outcome: null,
+    };
+    d.sessions.push(s);
+    t.touched_at = iso(now());
+    save();
+    return s;
+  }
+
+  /* 5分経過後の「まだいける」。以降はカウントアップにして鳴らさない
+     （過集中を強制的に切断しない）。 */
+  function extendFocus() {
+    const s = activeSession();
+    if (!s) return null;
+    s.planned_seconds = null;
+    save();
+    return s;
+  }
+
+  function stopFocus(outcome) {
+    const s = activeSession();
+    if (!s) return null;
+    close(s, outcome || "paused");
+    save();
+    return s;
+  }
+
+  function close(session, outcome) {
+    session.ended_at = iso(now());
+    session.outcome = outcome;
+  }
+
+  /* 集中中に書き捨てが発生した回数を記録する（自己観察用）。 */
+  function noteDistraction() {
+    const s = activeSession();
+    if (!s) return;
+    const t = getTask(s.task_id);
+    if (t) {
+      t.distraction_count = (t.distraction_count || 0) + 1;
+      save();
+    }
+  }
+
+  function completeTask(id) {
+    const t = getTask(id);
+    if (!t) return null;
+    const s = activeSession();
+    if (s && s.task_id === t.id) close(s, "done");
+    t.status = "done";
+    t.completed_at = iso(now());
+    t.slot_order = null;
+    t.touched_at = iso(now());
+    save();
+    return t;
+  }
+
+  function nextTodayTask(afterId) {
+    const list = todayTasks();
+    if (!list.length) return null;
+    const ids = list.map((t) => t.id);
+    const i = ids.indexOf(Number(afterId));
+    return i === -1 ? list[0] : list[(i + 1) % list.length];
+  }
+
+  // ------------------------------------------------------- ログ / 片付け
+
+  function doneToday() {
+    const since = dayStartedAt();
+    return byStatus("done")
+      .filter((t) => t.completed_at && parse(t.completed_at) >= since)
+      .sort((a, b) => parse(b.completed_at) - parse(a.completed_at));
+  }
+
+  /* 完了しなかった分も含める。「予定通りいかなくても、これだけ動いた」
+     を見せるのが目的。 */
+  function movedSecondsToday() {
+    const since = dayStartedAt();
+    return load()
+      .sessions.filter((s) => parse(s.started_at) >= since)
+      .reduce((sum, s) => sum + elapsed(s), 0);
+  }
+
+  /* 放置された Inbox を静かにお蔵入りに。削除はしない。 */
+  function sweepArchive() {
+    const cutoff = now().getTime() - ARCHIVE_DAYS * 86400 * 1000;
+    const stale = byStatus("inbox").filter((t) => parse(t.touched_at).getTime() < cutoff);
+    stale.forEach((t) => (t.status = "archived"));
+    if (stale.length) save();
+    return stale.length;
+  }
+
+  const archivedCount = () => byStatus("archived").length;
+
+  function reset() {
+    db = empty();
+    save();
+  }
+
+  return {
+    SLOT_COUNT, DEFAULT_FOCUS_SECONDS,
+    dayKey, todaySlots, todayTasks, inboxTasks, getTask, activeSession,
+    freeSlots, focusSeconds, elapsed,
+    capture, promoteToToday, swapSlot, demoteToInbox, updateTask, roulette,
+    startFocus, extendFocus, stopFocus, noteDistraction, completeTask,
+    nextTodayTask, doneToday, movedSecondsToday, sweepArchive, archivedCount,
+    reset, onExternalChange,
+  };
+})();

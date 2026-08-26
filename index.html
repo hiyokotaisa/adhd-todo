@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#2e3440" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#eceff4" media="(prefers-color-scheme: light)">
+<title>いま、これ — ADHDのためのタスク管理</title>
+<meta name="description" content="今日は3つだけ。5分だけ。ADHD特性に振り切ったタスク管理。データはブラウザの中だけに保存されます。">
+<meta property="og:title" content="いま、これ">
+<meta property="og:description" content="今日は3つだけ。5分だけ。ADHD特性に振り切ったタスク管理。">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="app.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="いま、これ">
+</head>
+<body>
+
+<main class="wrap" id="dashboard">
+  <div class="topbar">
+    <h1 class="brand">いま、これ</h1>
+    <div class="today-date tnum" id="today-date"></div>
+  </div>
+
+  <div id="board"><!-- app.js が描画 --></div>
+
+  <footer class="site-foot">
+    <p class="foot-note">
+      データはこのブラウザの中だけに保存されます。サーバへは一切送られません。
+    </p>
+    <p class="foot-note" id="install-note" hidden>
+      ホーム画面に追加すると、オフラインでも一瞬で開きます。
+    </p>
+    <p class="foot-links">
+      <button class="foot-link" id="show-help">キー一覧</button>
+      <span aria-hidden="true">·</span>
+      <button class="foot-link" id="toggle-sound">完了音</button>
+      <span aria-hidden="true">·</span>
+      <button class="foot-link" id="reset-all">全部消す</button>
+    </p>
+  </footer>
+</main>
+
+<!-- フォーカスモード -->
+<div class="focus-view" id="focus-view" hidden>
+  <main class="focus" id="focus-root">
+    <p class="focus-step" id="focus-step" hidden></p>
+    <p class="focus-title" id="focus-title"></p>
+    <div class="focus-timer tnum" id="focus-timer">–:––</div>
+    <div class="still" id="still-going" hidden>
+      <div class="still-q">まだいける？</div>
+      <div class="actions" style="margin-top:0">
+        <button class="btn btn-primary" id="still-yes">続ける <span class="kbd">Enter</span></button>
+        <button class="btn" id="still-no">ここまで <span class="kbd">Esc</span></button>
+      </div>
+      <div class="still-note" id="still-note"></div>
+    </div>
+  </main>
+  <div class="focus-hints">
+    <button id="focus-done"><span class="kbd">Space</span> できた</button>
+    <button id="focus-next"><span class="kbd">→</span> つぎ</button>
+    <button id="focus-exit"><span class="kbd">Esc</span> もどる</button>
+    <button id="focus-capture"><span class="kbd">Alt+N</span> 書き捨てる</button>
+  </div>
+</div>
+
+<!-- クイックキャプチャ -->
+<div class="overlay" id="capture-overlay" hidden>
+  <div class="capture">
+    <form id="capture-form">
+      <input type="text" name="title" id="capture-input"
+             autocomplete="off" spellcheck="false" placeholder="いま思いついたこと">
+    </form>
+    <div class="capture-hint">
+      <span class="kbd">Enter</span> しまう　<span class="kbd">Esc</span> やめる
+    </div>
+  </div>
+</div>
+
+<!-- キー一覧 -->
+<div class="overlay" id="help-overlay" hidden>
+  <div class="capture help" style="padding:24px 26px">
+    <h2>キー</h2>
+    <dl>
+      <dt><span class="kbd">Alt+N</span> / <span class="kbd">n</span></dt><dd>思いついたことを書き捨てる</dd>
+      <dt><span class="kbd">j</span> <span class="kbd">k</span></dt><dd>「あとで」の選択を動かす</dd>
+      <dt><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span></dt><dd>選択中を今日のその枠へ</dd>
+      <dt><span class="kbd">t</span></dt><dd>空いている枠へ入れる</dd>
+      <dt><span class="kbd">x</span></dt><dd>完了</dd>
+      <dt><span class="kbd">f</span></dt><dd>はじめる（フォーカス）</dd>
+      <dt><span class="kbd">r</span></dt><dd>迷ったら任せる</dd>
+      <dt><span class="kbd">Space</span></dt><dd>フォーカス中：完了</dd>
+      <dt><span class="kbd">Esc</span></dt><dd>フォーカス中：枠を残して戻る</dd>
+      <dt><span class="kbd">?</span></dt><dd>この一覧</dd>
+    </dl>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="celebrate.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
