@@ -871,6 +871,25 @@ body.focus-body { overflow: hidden; }
 }
 .foot-link:hover { color: var(--text-dim); }
 
+.foot-version {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  /* 不具合の報告で読み上げ・コピーされるので、選択できるようにしておく */
+  user-select: text;
+}
+.foot-version .is-stale { color: var(--accent); font-weight: 600; }
+.foot-offline {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-faint);
+}
+
 /* ---------- タッチ端末 ---------- */
 /* hover が存在しない端末では、hover で現れる操作に一生たどり着けない。
    ADHD向けに「操作が見えていること」を優先しているので、全部出す。 */

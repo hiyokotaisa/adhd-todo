@@ -13,14 +13,18 @@
  * network-first にすると毎回待たされる。
  */
 
-const VERSION = "v6";
-const CACHE = "imakore-" + VERSION;
+/* バージョンは version.js が唯一の出所。ここで別に持つとずれる。
+   importScripts したファイルの中身も更新検知の対象になるので、
+   version.js を上げれば Service Worker の更新も走る。 */
+importScripts("./version.js");
+const CACHE = "imakore-" + self.APP_VERSION;
 
 /* 相対パスで書く。GitHub Pages では
    https://<user>.github.io/<repo>/ というサブパスに置かれるため。 */
 const ASSETS = [
   "./",
   "./index.html",
+  "./version.js",
   "./app.css",
   "./app.js",
   "./store.js",

@@ -929,6 +929,15 @@
             // 既に動いている版があるところに新しい版が入った＝更新
             if (sw.state === "installed" && navigator.serviceWorker.controller) {
               toast("新しい版があります。開き直すと切り替わります。", 6000);
+              /* トーストは消える。見逃しても後から分かるように、
+                 バージョン行にも残しておく。 */
+              const el = $("#app-version");
+              if (el) {
+                el.classList.add("is-stale");
+                el.textContent =
+                  (self.APP_VERSION ? "v" + self.APP_VERSION : "") +
+                  " — 新しい版があります（開き直すと切り替わります）";
+              }
             }
           });
         });
@@ -943,6 +952,21 @@
       if (el) el.hidden = false;
     });
   }
+
+  /* バージョンを出す。
+     Service Worker がキャッシュから先に画面を出す作りなので、
+     「更新したのに古いまま」が起こり得る。どの版を見ているかを
+     本人が確認できないと、不具合の報告も切り分けもできない。 */
+  (function showVersion() {
+    const el = $("#app-version");
+    if (el) el.textContent = self.APP_VERSION ? "v" + self.APP_VERSION : "";
+    if (!("serviceWorker" in navigator)) return;
+    // 実際にオフラインで開ける状態かどうかも、ここで分かるようにする
+    navigator.serviceWorker.ready.then(() => {
+      const o = $("#offline-ready");
+      if (o && navigator.serviceWorker.controller) o.hidden = false;
+    });
+  })();
 
   render();
 })();
