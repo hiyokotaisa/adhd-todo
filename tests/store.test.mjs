@@ -388,3 +388,67 @@ test("「あとで」から直接片付けただけでは大きい演出を出�
   assert.equal(Store.doneToday().length, 1);
   assert.equal(Store.claimDayCelebration(false), false);
 });
+
+// -------------------------------------------------------- やめる / 戻す
+
+test("やめたものは完了扱いにせず、お蔵入りへ退避する", () => {
+  // 「完了」で消すと「今日やったこと」が信用できなくなる。
+  const { Store } = setup();
+  const [a] = seed(Store, 1);
+  Store.promoteToToday(a.id);
+  Store.dropTask(a.id);
+
+  assert.equal(Store.getTask(a.id).status, "archived");
+  assert.equal(Store.doneToday().length, 0); // 実績を汚さない
+  assert.deepEqual(Store.freeSlots(), [1, 2, 3]); // 枠は空く
+  assert.equal(Store.archivedCount(), 1);
+});
+
+test("集中中のタスクをやめると、セッションも止まる", () => {
+  const { Store } = setup();
+  const [a] = seed(Store, 1);
+  Store.startFocus(a.id);
+  Store.dropTask(a.id);
+  assert.equal(Store.activeSession(), null);
+});
+
+test("お蔵入りから戻せる。戻した直後に再退避されない", () => {
+  const h = setup();
+  const [a] = seed(h.Store, 1);
+  h.Store.dropTask(a.id);
+  h.Store.restoreTask(a.id);
+
+  assert.equal(h.Store.getTask(a.id).status, "inbox");
+  assert.equal(h.Store.archivedCount(), 0);
+  // touched_at が更新されているので、直後の掃除で消えない
+  assert.equal(h.Store.sweepArchive(), 0);
+});
+
+test("お蔵入りは新しく触ったものが先頭", () => {
+  const { Store } = setup();
+  const [a, b] = seed(Store, 2);
+  Store.dropTask(a.id);
+  Store.dropTask(b.id);
+  assert.deepEqual(Store.archivedTasks().map((t) => t.id), [b.id, a.id]);
+});
+
+test("タスク名を後から直せる", () => {
+  // 初回コピーの「うまく書こうとしなくていい。あとで直せる。」を守る。
+  const { Store } = setup();
+  const [a] = seed(Store, 1);
+  Store.updateTask(a.id, { title: "  歯医者の予約を取る  " });
+  assert.equal(Store.getTask(a.id).title, "歯医者の予約を取る");
+  // 空文字では消させない（うっかり全消しの事故を防ぐ）
+  Store.updateTask(a.id, { title: "   " });
+  assert.equal(Store.getTask(a.id).title, "歯医者の予約を取る");
+});
+
+test("同じミリ秒に続けて書き捨てても順序が確定する", () => {
+  // 時刻はミリ秒までしか無いので、続けて入れると同値になり得る。
+  const { Store } = setup();
+  const t = seed(Store, 5);
+  assert.deepEqual(
+    Store.inboxTasks().map((x) => x.id),
+    t.map((x) => x.id).reverse()
+  );
+});

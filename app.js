@@ -34,6 +34,7 @@
   let selectedId = null;
   const completing = new Set(); // 完了アニメーション中のタスク（二重発火よけ）
   let lastDoneCount = null;
+  let atticOpen = false;
 
   /* pathLength="1" にしておくと、線の長さに依らず dashoffset 1→0 で
      「チェックが描かれる」アニメーションを書ける。 */
@@ -79,7 +80,9 @@
       <span class="slot-num">${i}</span>
       <button class="check" aria-label="できた" data-done="${task.id}">${CHECK_SVG}</button>
       <div class="slot-body">
-        <div class="slot-title">${esc(task.title)}</div>
+        <input class="slot-title title-input" type="text" data-title="${task.id}"
+               value="${esc(task.title)}" autocomplete="off" spellcheck="false"
+               aria-label="タスク名">
         <div class="slot-step-row ${task.first_step ? "" : "is-blank"}">
           <span class="slot-step-arrow" aria-hidden="true">→</span>
           <input class="slot-step-input" type="text" data-step="${task.id}"
@@ -90,6 +93,7 @@
       <div class="slot-side">
         ${side}
         <button class="act act-quiet" data-inbox="${task.id}">あとで</button>
+        <button class="act act-quiet" data-drop="${task.id}">やめる</button>
       </div>
     </div>`;
   }
@@ -116,8 +120,11 @@
                  data-task-id="${t.id}" tabindex="-1">
             <span class="item-rail" aria-hidden="true"></span>
             <button class="check" aria-label="できた" data-done="${t.id}">${CHECK_SVG}</button>
-            <div class="item-title">${esc(t.title)}</div>
+            <input class="item-title title-input" type="text" data-title="${t.id}"
+                   value="${esc(t.title)}" autocomplete="off" spellcheck="false"
+                   aria-label="タスク名">
             <button class="act" data-today="${t.id}">今日やる</button>
+            <button class="act act-quiet" data-drop="${t.id}">やめる</button>
           </div>`
           )
           .join("")
@@ -127,8 +134,8 @@
             : "頭の中、空っぽ。いいね。"
         }</div>`;
 
-    const doneHtml =
-      done.length || moved
+    const hasDone = done.length > 0 || moved > 0;
+    const doneHtml = hasDone
         ? `<div class="done-summary">${
             [
               done.length ? done.length + "件 かたづけた" : "",
@@ -143,19 +150,24 @@
                 `<li><span class="done-check">✓</span><span>${esc(t.title)}</span></li>`
             )
             .join("")}</ul>`
-        : '<div class="empty">まだこれから。5分だけでも十分。</div>';
+      : "";
 
     $("#board").innerHTML = `
       <section class="section">
         <h2 class="section-title">${ICON.today}<span>今日の3つ</span></h2>
         <div class="slots">${slots.map((t, i) => slotHtml(t, i + 1, session)).join("")}</div>
         <div class="actions">
-          <button class="btn btn-primary" id="start-btn" ${hasToday ? "" : "disabled"}>
-            ${session ? "もどる" : "はじめる"} <span class="kbd">f</span>
+          <button class="btn btn-primary" id="start-btn">
+            ${session ? "もどる" : hasToday ? "はじめる" : "1つ書いてみる"}
+            <span class="kbd">f</span>
           </button>
-          <button class="btn" id="roulette-btn" ${hasToday ? "" : "disabled"}>
-            迷ったら任せる <span class="kbd">r</span>
-          </button>
+          ${
+            /* 選ぶ対象が無いときは出さない。押せないボタンは
+               「まだ何もできない」としか伝えない。 */
+            hasToday
+              ? '<button class="btn" id="roulette-btn">迷ったら任せる <span class="kbd">r</span></button>'
+              : ""
+          }
         </div>
         <div id="swap-zone"></div>
       </section>
@@ -171,18 +183,46 @@
         </div>
       </section>
 
-      <section class="section">
-        <h2 class="section-title">${ICON.done}<span>今日やったこと</span>${done.length ? `<span class="count-badge" id="done-count">${done.length}</span>` : ""}</h2>
+      ${
+        hasDone
+          ? `<section class="section">
+        <h2 class="section-title">${ICON.done}<span>今日やったこと</span>${
+              done.length
+                ? `<span class="count-badge" id="done-count">${done.length}</span>`
+                : ""
+            }</h2>
         ${doneHtml}
-        ${
-          archived
-            ? `<div class="attic-note">しばらく触っていないもの ${archived}件を、お蔵入りにしました。</div>`
-            : ""
-        }
-      </section>`;
+      </section>`
+          : ""
+      }
+
+      ${
+        archived
+          ? `<section class="section attic">
+        <button type="button" class="attic-toggle" id="attic-toggle">
+          お蔵入り <span class="attic-count">${archived}</span>
+        </button>
+        <div class="attic-list" id="attic-list" ${atticOpen ? "" : "hidden"}>
+          ${Store.archivedTasks()
+            .map(
+              (t) => `<div class="item">
+                <span class="item-rail" aria-hidden="true"></span>
+                <div class="item-title item-title-static">${esc(t.title)}</div>
+                <button class="act" data-restore="${t.id}">戻す</button>
+              </div>`
+            )
+            .join("")}
+        </div>
+      </section>`
+          : ""
+      }`;
 
     const d = new Date();
-    $("#today-date").textContent = `${d.getMonth() + 1}/${d.getDate()}`;
+    /* その日の実績は画面外に行きやすいので、日付の隣にも出す。
+       溜まった数ではなく片付けた数なので、ここは見せてよい。 */
+    $("#today-date").innerHTML =
+      (done.length ? `<span class="topbar-done">✓${done.length}</span>` : "") +
+      `${d.getMonth() + 1}/${d.getDate()}`;
 
     /* 「あとで」の件数は出さないが、片付けた数は出す。
        溜まった数を突きつけるのは害だが、増えた数を見せるのは報酬になる。 */
@@ -493,6 +533,23 @@
     if (today) return promote(Number(today));
     const inbox = hit("inbox");
     if (inbox) return (Store.demoteToInbox(Number(inbox)), render());
+    const restore = hit("restore");
+    if (restore) {
+      Store.restoreTask(Number(restore));
+      render();
+      return toast("「あとで」に戻した");
+    }
+    if (el.closest("#attic-toggle")) {
+      atticOpen = !atticOpen;
+      return render();
+    }
+    const drop = hit("drop");
+    if (drop) {
+      // 完了扱いにしない。実績を汚さずに降ろすための道。
+      Store.dropTask(Number(drop));
+      render();
+      return toast("お蔵入りにした。あとで戻せる。");
+    }
     const start = hit("start");
     if (start) return enterFocus(Number(start));
     const swap = hit("swap");
@@ -507,7 +564,9 @@
     if (el.closest("#start-btn")) {
       const s = Store.activeSession();
       const t = s ? Store.getTask(s.task_id) : Store.nextTodayTask(null);
+      // 今日が空でも行き止まりにしない。書くところへ連れて行く。
       if (t) enterFocus(t.id);
+      else openCapture(1);
       return;
     }
     if (el.closest("#show-help")) return ($("#help-overlay").hidden = false);
@@ -525,15 +584,27 @@
     const item = el.closest("#inbox-list .item[data-task-id]");
     if (item) {
       selectedId = Number(item.dataset.taskId);
-      render();
+      paintSelection();
     }
   });
 
-  // 「まず何に触る？」の保存
+  // その場編集の保存。タスク名も「まず何に触る？」も同じ扱いにする。
   document.addEventListener("change", (e) => {
-    const id = e.target.getAttribute && e.target.getAttribute("data-step");
-    if (id) {
-      Store.updateTask(Number(id), { first_step: e.target.value });
+    const el = e.target;
+    if (!el.getAttribute) return;
+    const step = el.getAttribute("data-step");
+    if (step) {
+      Store.updateTask(Number(step), { first_step: el.value });
+      return render();
+    }
+    const title = el.getAttribute("data-title");
+    if (title) {
+      const before = Store.getTask(Number(title));
+      Store.updateTask(Number(title), { title: el.value });
+      const after = Store.getTask(Number(title));
+      // 空にしようとした場合は元に戻す（うっかり全消しの事故を防ぐ）
+      if (el.value.trim() !== after.title) el.value = after.title;
+      if (before && before.title !== after.title) IK.playCapture();
       render();
     }
   });
@@ -548,6 +619,18 @@
     );
   };
 
+  /* 選択の見た目だけを塗り替える。
+     ハイライトを動かすために #board を作り直すと、編集中の入力欄が
+     消えて focus が飛ぶ。描画コストの問題ではなく、操作が壊れる。 */
+  function paintSelection() {
+    document.querySelectorAll("#inbox-list .item[data-task-id]").forEach((el) => {
+      el.classList.toggle(
+        "is-selected",
+        Number(el.dataset.taskId) === selectedId
+      );
+    });
+  }
+
   function moveSelection(delta) {
     const list = Store.inboxTasks();
     if (!list.length) return;
@@ -555,7 +638,11 @@
     let i = ids.indexOf(selectedId);
     i = i === -1 ? (delta > 0 ? 0 : ids.length - 1) : i + delta;
     selectedId = ids[Math.max(0, Math.min(ids.length - 1, i))];
-    render();
+    paintSelection();
+    const el = document.querySelector(
+      '#inbox-list .item[data-task-id="' + selectedId + '"]'
+    );
+    if (el) el.scrollIntoView({ block: "nearest" });
   }
 
   document.addEventListener("keydown", (e) => {
@@ -575,10 +662,15 @@
     }
     if (captureOpen || helpOpen) return;
 
-    // 「まず何に触る？」は Enter で確定して抜ける
+    // その場編集は Enter で確定して抜ける（change が発火する）
     if (e.key === "Enter" && !e.isComposing) {
       const el = document.activeElement;
-      if (el && el.classList && el.classList.contains("slot-step-input")) {
+      if (
+        el &&
+        el.classList &&
+        (el.classList.contains("slot-step-input") ||
+          el.classList.contains("title-input"))
+      ) {
         e.preventDefault();
         return el.blur();
       }
@@ -620,6 +712,7 @@
         const s = Store.activeSession();
         const t = s ? Store.getTask(s.task_id) : Store.nextTodayTask(null);
         if (t) enterFocus(t.id);
+        else openCapture(1);
         break;
       }
       case "r": e.preventDefault(); doRoulette(); break;

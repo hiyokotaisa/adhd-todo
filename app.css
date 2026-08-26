@@ -119,7 +119,22 @@ button { cursor: pointer; border: none; background: none; }
   color: var(--text-dim);
   margin: 0;
 }
-.today-date { font-size: 13px; color: var(--text-faint); }
+.today-date {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-faint);
+}
+/* その日の実績。「今日やったこと」は画面外に行きやすいので上にも出す。 */
+.topbar-done {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--done) 22%, transparent);
+  color: var(--done);
+  font-size: 12px;
+  font-weight: 700;
+}
 
 .section { margin-bottom: 40px; }
 /* 見出しは領域の境界を作るのが仕事。薄すぎると2つのリストが地続きに見える。
@@ -193,7 +208,10 @@ button { cursor: pointer; border: none; background: none; }
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-.slot-body { flex: 1 1 auto; min-width: 0; }
+/* flex-basis を auto ではなく 0 にする。auto だと input の固有幅
+   （既定で20文字ぶん）が効いてしまい、狭い画面でタイトルが
+   番号・チェックの下へ落ちる。div のときは起きなかった問題。 */
+.slot-body { flex: 1 1 0; min-width: 0; }
 
 /* 枠番号は 1/2/3 キーと対応する。数字だと本文に紛れるのでチップにする。 */
 .slot-num {
@@ -218,6 +236,30 @@ button { cursor: pointer; border: none; background: none; }
   line-height: 1.45;
   word-break: break-word;
 }
+
+/* タスク名はその場で直せる。初回コピーで「あとで直せる」と
+   約束している以上、直す手段が無いのは嘘になる。
+   ただし編集ボタンを挟むと摩擦になるので、
+   見た目はただの文字にして、触った瞬間だけ入力欄にする。 */
+.title-input {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  outline: none;
+  text-overflow: ellipsis;
+  transition: border-color var(--dur);
+}
+.title-input:hover:not(:focus) { border-bottom-color: var(--line); }
+.title-input:focus {
+  border-bottom-color: var(--accent);
+  text-overflow: clip;
+}
+.item-title-static { color: var(--text-dim); }
 
 .slot-step-row {
   display: flex;
@@ -262,20 +304,30 @@ button { cursor: pointer; border: none; background: none; }
 }
 
 /* 空き枠 */
+/* 空き枠は控えめにする。
+   3という数は本来「これ以上やらなくていい」という上限＝安心の提示で、
+   「埋めろ」という要求ではない。同じ存在感で3つ並べると圧になる。 */
 .slot.is-empty {
   align-items: center;
   width: 100%;
+  padding: 10px 16px;
   text-align: left;
   font: inherit;
   background: transparent;
   border-style: dashed;
+  border-color: color-mix(in srgb, var(--line) 55%, transparent);
   color: var(--text-faint);
+  opacity: 0.6;
   cursor: pointer;
+  transition: opacity var(--dur), border-color var(--dur), color var(--dur);
 }
-.slot.is-empty:hover {
+.slot.is-empty:hover,
+.slot.is-empty:focus-visible {
+  opacity: 1;
   border-color: var(--accent);
   color: var(--text-dim);
 }
+.slot.is-empty .slot-num { background: transparent; }
 .slot.is-empty:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -488,7 +540,7 @@ button { cursor: pointer; border: none; background: none; }
 }
 
 .item-title {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   font-size: 15px;
   line-height: 1.5;
@@ -853,4 +905,46 @@ body.focus-body { overflow: hidden; }
 @keyframes day-in {
   from { opacity: 0; transform: translate(-50%, -46%) scale(0.9); }
   to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+
+/* ---------- お蔵入り ---------- */
+/* 放置したものを消さずに退避してある場所。件数だけ見せて中身が
+   見られないと、何を諦めたのか分からず、かえって気になり続ける。 */
+
+.attic { margin-top: -16px; }
+.attic-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+.attic-toggle:hover { color: var(--text-dim); }
+.attic-count {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-faint);
+  font-size: 11px;
+  letter-spacing: 0;
+}
+.attic-list {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.attic-list[hidden] { display: none; }
+.attic-list .item { opacity: 0.75; }
+.attic-list .item:hover { opacity: 1; }
+
+/* ---------- タッチ端末 ---------- */
+
+@media (hover: none) {
+  /* Alt キーが無い端末に Alt+N と出しても意味がない */
+  #add-inbox .kbd { display: none; }
+  /* タイトルに常時の下線は付けない。全行に線が入ると一覧がフォームに見える。
+     タップすれば編集できるので、常時の視覚ノイズは割に合わない。 */
 }

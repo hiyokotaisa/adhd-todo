@@ -13,7 +13,7 @@
  * network-first にすると毎回待たされる。
  */
 
-const VERSION = "v2";
+const VERSION = "v3";
 const CACHE = "imakore-" + VERSION;
 
 /* 相対パスで書く。GitHub Pages では

@@ -116,8 +116,13 @@ window.Store = (function () {
     return slots;
   }
 
+  /* 新しいものが上。時刻はミリ秒までしか無く、続けて書き捨てると
+     同じ値になり得るので、id を第二キーにして順序を確定させる。 */
+  const newestFirst = (field) => (a, b) =>
+    parse(b[field]) - parse(a[field]) || b.id - a.id;
+
   function inboxTasks() {
-    return byStatus("inbox").sort((a, b) => parse(b.created_at) - parse(a.created_at));
+    return byStatus("inbox").sort(newestFirst("created_at"));
   }
 
   const getTask = (id) => load().tasks.find((t) => t.id === Number(id)) || null;
@@ -331,7 +336,7 @@ window.Store = (function () {
     const since = dayStartedAt();
     return byStatus("done")
       .filter((t) => t.completed_at && parse(t.completed_at) >= since)
-      .sort((a, b) => parse(b.completed_at) - parse(a.completed_at));
+      .sort(newestFirst("completed_at"));
   }
 
   /* 完了しなかった分も含める。「予定通りいかなくても、これだけ動いた」
@@ -353,6 +358,37 @@ window.Store = (function () {
   }
 
   const archivedCount = () => byStatus("archived").length;
+
+  const archivedTasks = () => byStatus("archived").sort(newestFirst("touched_at"));
+
+  /* やらないと決めたものを退避する。
+   *
+   * 「完了」で消すと自分に嘘をつくことになり、「今日やったこと」が
+   * 信用できなくなる。勢いで足して後から降ろすのは日常なので、
+   * 降ろす道を用意しておく。消さずに戻せる形にする。
+   */
+  function dropTask(id) {
+    const t = getTask(id);
+    if (!t) return null;
+    const s = activeSession();
+    if (s && s.task_id === t.id) stopFocus("dropped");
+    t.status = "archived";
+    t.slot_order = null;
+    t.today_key = null;
+    t.touched_at = iso(now());
+    save();
+    return t;
+  }
+
+  /** お蔵入りから「あとで」へ戻す */
+  function restoreTask(id) {
+    const t = getTask(id);
+    if (!t) return null;
+    t.status = "inbox";
+    t.touched_at = iso(now()); // 戻した直後にまた自動退避されないように
+    save();
+    return t;
+  }
 
   /* 「今日の3つが空になった」演出を出してよいかを判定し、出すなら記録する。
    *
@@ -386,6 +422,7 @@ window.Store = (function () {
     capture, promoteToToday, swapSlot, demoteToInbox, updateTask, roulette,
     startFocus, extendFocus, stopFocus, noteDistraction, completeTask,
     nextTodayTask, doneToday, movedSecondsToday, sweepArchive, archivedCount,
+    archivedTasks, dropTask, restoreTask,
     claimDayCelebration, reset, onExternalChange,
   };
 })();
